@@ -1410,7 +1410,7 @@ export function apply(ctx: any, config?: any) {
     registerRoutes(immediateConn, ctx);
   } else if (typeof ctx.inject === 'function') {
     ctx.inject(['connection'], (connCtx: any) => {
-      registerRoutes(connCtx?.get?.('connection') ?? connCtx?.connection, connCtx);
+      registerRoutes(getService(connCtx, ['connection']), connCtx);
     });
   }
 }

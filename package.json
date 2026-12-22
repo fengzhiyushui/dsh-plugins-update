@@ -1,6 +1,6 @@
 {
   "name": "dsh-plugins-update",
-  "version": "0.2.7",
+  "version": "0.2.8",
   "description": "A DeepSeek Harness plugin for one-click updating third-party plugins in desktop & web client.",
   "author": "fengzhiyushui",
   "repository": {

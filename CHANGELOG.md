@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.8] - 2026-12-22
+
+### Fixed
+- Fixed `cannot get property "configForms" without inject` (and silent `ctx.config` / `ctx.locale` access errors) on Cordis 4 / DSH `0.3.0` by reading optional services strictly through `ctx.get(...)` via `getClientService` before falling back to lazy `ctx.inject(...)`.
+
 ## [0.2.7] - 2026-12-22
 
 ### Added
