@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import Schema from '@deepseek-ai/schemastery';
 import {
   CHECK_ALL_PATH,
@@ -10,6 +10,7 @@ import {
   OFFICIAL_REGISTRY,
   PLUGIN_NAME,
   UPDATE_PATH,
+  UPDATER_REQUEST_HEADER,
   compareSemver,
   isOfficialPackageName,
   normalizeRegistryUrl,
@@ -25,46 +26,113 @@ import {
 } from './types.js';
 
 export const name = PLUGIN_NAME;
-export const inject = ['connection'];
+// Keep inject empty so delayed or renamed host services never stall startup.
+export const inject: string[] = [];
 
 const PACKAGE_NAME_PATTERN = /^(?:@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*$/;
+const PROFILE_NAME_PATTERN = /^[a-zA-Z0-9._-]+$/;
 const INSTALL_TIMEOUT_MS = 180_000;
 const ROLLBACK_TIMEOUT_MS = 60_000;
 const CHECK_TIMEOUT_MS = 12_000;
 const OUTPUT_LIMIT = 8_000;
+
+const ALLOWED_CHILD_ENV_KEYS = [
+  'PATH',
+  'Path',
+  'PATHEXT',
+  'SystemRoot',
+  'SYSTEMROOT',
+  'SystemDrive',
+  'WINDIR',
+  'windir',
+  'COMSPEC',
+  'ComSpec',
+  'TEMP',
+  'TMP',
+  'TMPDIR',
+  'HOME',
+  'USERPROFILE',
+  'HOMEDRIVE',
+  'HOMEPATH',
+  'APPDATA',
+  'LOCALAPPDATA',
+  'ProgramData',
+  'ProgramFiles',
+  'ProgramFiles(x86)',
+  'CommonProgramFiles',
+  'USERNAME',
+  'USER',
+  'LOGNAME',
+  'SHELL',
+  'LANG',
+  'LC_ALL',
+  'LC_CTYPE',
+  'TZ',
+  'XDG_CACHE_HOME',
+  'XDG_CONFIG_HOME',
+  'XDG_DATA_HOME',
+  'XDG_STATE_HOME',
+  'PNPM_HOME',
+  'PNPM_STORE_DIR',
+  'NPM_CONFIG_CACHE',
+  'npm_config_cache',
+  'DSH_HOME',
+  'DSH_PROFILE',
+  'HTTP_PROXY',
+  'HTTPS_PROXY',
+  'ALL_PROXY',
+  'NO_PROXY',
+  'http_proxy',
+  'https_proxy',
+  'all_proxy',
+  'no_proxy',
+  'SSL_CERT_FILE',
+  'SSL_CERT_DIR',
+  'NODE_EXTRA_CA_CERTS',
+  'REQUESTS_CA_BUNDLE',
+  'CURL_CA_BUNDLE'
+] as const;
 
 function live<T>(schema: T): T {
   const s = schema as any;
   return typeof s?.volatile === 'function' ? s.volatile() : schema;
 }
 
-export const Config: Schema<any> = Schema.object({
-  registry: live(
-    Schema.string()
-      .default('npmjs')
-      .description('第三方插件更新源：npmjs（npm 官方）/ npmmirror（国内镜像）/ 自定义源 URL；Update registry: npmjs | npmmirror | custom URL')
-  ),
-  customRegistries: live(
-    Schema.array(
-      Schema.object({
-        name: Schema.string().default(''),
-        url: Schema.string().default('')
-      })
-    )
-      .default([])
-      .description('自定义更新源列表 / Custom update registries')
-  ),
-  fallbackToOfficial: live(
-    Schema.boolean()
-      .default(true)
-      .description('非官方源安装失败时，自动改用 npm 官方源重试一次 / Retry once on npm official after a non-official registry fails')
-  ),
-  alwaysShowDetailButton: live(
-    Schema.boolean()
-      .default(false)
-      .description('始终在插件详情页显示「极速更新」按钮 / Always show the Fast Update button on plugin detail pages')
-  )
-});
+function createConfigSchema(): Schema<any> {
+  try {
+    return Schema.object({
+      registry: live(
+        Schema.string()
+          .default('npmjs')
+          .description('第三方插件更新源：npmjs（npm 官方）/ npmmirror（国内镜像）/ 自定义源 URL；Update registry: npmjs | npmmirror | custom URL')
+      ),
+      customRegistries: live(
+        Schema.array(
+          Schema.object({
+            name: Schema.string().default(''),
+            url: Schema.string().default('')
+          })
+        )
+          .default([])
+          .description('自定义更新源列表 / Custom update registries')
+      ),
+      fallbackToOfficial: live(
+        Schema.boolean()
+          .default(true)
+          .description('非官方源安装失败时，自动改用 npm 官方源重试一次 / Retry once on npm official after a non-official registry fails')
+      ),
+      alwaysShowDetailButton: live(
+        Schema.boolean()
+          .default(false)
+          .description('始终在插件详情页显示「极速更新」按钮 / Always show the Fast Update button on plugin detail pages')
+      )
+    });
+  } catch {
+    return undefined as any;
+  }
+}
+
+export const Config: Schema<any> = createConfigSchema();
 
 function readField<T>(field: any, fallback: T): T {
   let raw: any = field;
@@ -114,6 +182,44 @@ function readTargetVersion(value: unknown): string | undefined | null {
   return parseSemver(version) ? version : null;
 }
 
+// --- atomic fs & security helpers -----------------------------------------------------
+
+function writeFileAtomicSync(filePath: string, content: string): void {
+  const dir = dirname(filePath);
+  mkdirSync(dir, { recursive: true });
+  const tmpPath = join(
+    dir,
+    `.${basename(filePath)}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`
+  );
+  try {
+    writeFileSync(tmpPath, content, { encoding: 'utf8', mode: 0o600 });
+    renameSync(tmpPath, filePath);
+  } catch (error) {
+    try {
+      rmSync(tmpPath, { force: true });
+    } catch {}
+    throw error;
+  }
+}
+
+function redactSecrets(input: string): string {
+  return String(input || '')
+    .replace(/\/\/[^/@\s]+:[^/@\s]+@/g, '//***:***@')
+    .replace(/(token|password|secret)=([^&\s]+)/gi, '$1=***');
+}
+
+function safeRegistryUrl(url: string | undefined): string | undefined {
+  if (!url) return undefined;
+  try {
+    const parsed = new URL(url);
+    parsed.username = '';
+    parsed.password = '';
+    return parsed.href;
+  } catch {
+    return url;
+  }
+}
+
 // --- profile / package ----------------------------------------------------------------
 
 interface BundleInfo {
@@ -129,7 +235,8 @@ interface BundleInfo {
 function profileCandidates(): Array<{ dir: string; profileName: string }> {
   const dshHome = process.env.DSH_HOME || join(homedir(), '.dsh');
   const profilesDir = join(dshHome, 'profiles');
-  const preferred = (process.env.DSH_PROFILE || '').trim();
+  const rawPreferred = (process.env.DSH_PROFILE || '').trim();
+  const preferred = rawPreferred && PROFILE_NAME_PATTERN.test(rawPreferred) ? rawPreferred : '';
   const names = [...new Set([preferred, 'desktop', 'default', 'web'].filter(Boolean))];
   const candidates = names
     .map(profileName => ({ dir: join(profilesDir, profileName), profileName }))
@@ -164,14 +271,30 @@ function resolveProfileDir(packageName?: string): { dir: string; profileName: st
   return candidates.find(candidate => candidate.profileName === 'desktop') ?? candidates[0];
 }
 
+function getService(ctx: any, names: string[]): any {
+  for (const service of names) {
+    try {
+      const direct = ctx?.get?.(service);
+      if (direct !== undefined) return direct;
+    } catch {}
+    try {
+      const rootSvc = ctx?.root?.get?.(service);
+      if (rootSvc !== undefined) return rootSvc;
+    } catch {}
+  }
+  return undefined;
+}
+
 async function readAllBundles(ctx: any): Promise<BundleInfo[]> {
   for (const service of ['pluginManager', 'plugin-manager']) {
-    try {
-      const manager = ctx?.get?.(service);
-      if (typeof manager?.listBundles !== 'function') continue;
-      const bundles = await manager.listBundles();
-      if (Array.isArray(bundles)) return bundles as BundleInfo[];
-    } catch {}
+    for (const scope of [ctx, ctx?.root]) {
+      try {
+        const manager = scope?.get?.(service);
+        if (typeof manager?.listBundles !== 'function') continue;
+        const bundles = await manager.listBundles();
+        if (Array.isArray(bundles)) return bundles as BundleInfo[];
+      } catch {}
+    }
   }
   return [];
 }
@@ -200,14 +323,25 @@ async function listInstalledThirdPartyPackages(ctx: any): Promise<InstalledThird
     deps: readProfileDependencies(candidate.dir)
   }));
   const primaryProfile = profiles.find(p => p.profileName === 'desktop') ?? profiles[0];
-  const candidateNames = new Set<string>([...Object.keys(primaryProfile.deps), ...bundleMap.keys()]);
+  const manifestDepsByPackage = new Map<string, string>();
+  for (const candidate of profiles) {
+    for (const [depName, spec] of Object.entries(candidate.deps)) {
+      if (!manifestDepsByPackage.has(depName) && typeof spec === 'string') {
+        manifestDepsByPackage.set(depName, spec);
+      }
+    }
+  }
 
+  const candidateNames = new Set<string>([...manifestDepsByPackage.keys(), ...bundleMap.keys()]);
   const result: InstalledThirdPartyPackage[] = [];
   for (const rawName of candidateNames) {
     const packageName = readPackageName(rawName);
     if (!packageName || isOfficialPackageName(packageName)) continue;
     const bundle = bundleMap.get(packageName);
-    if (bundle?.official === true || bundle?.installed === false) continue;
+    if (bundle?.official === true) continue;
+
+    const declaredSpec = manifestDepsByPackage.get(packageName);
+    if (!declaredSpec && bundle?.installed === false) continue;
 
     const owner = profiles.find(p => Object.prototype.hasOwnProperty.call(p.deps, packageName)) ?? primaryProfile;
     const currentVersion = readInstalledVersion(owner.dir, packageName);
@@ -217,10 +351,15 @@ async function listInstalledThirdPartyPackages(ctx: any): Promise<InstalledThird
       packageName,
       dir: owner.dir,
       currentVersion,
-      source: bundle?.source
+      source: declaredSpec || bundle?.source
     });
   }
   return result;
+}
+
+function isDeclaredInProfile(packageName: string): boolean {
+  const { dir } = resolveProfileDir(packageName);
+  return Object.prototype.hasOwnProperty.call(readProfileDependencies(dir), packageName);
 }
 
 function bundleGuardError(packageName: string, bundle: BundleInfo | undefined): { error: string; errorCode: ErrorCode } | undefined {
@@ -230,16 +369,20 @@ function bundleGuardError(packageName: string, bundle: BundleInfo | undefined): 
       errorCode: ERROR_CODES.officialPlugin
     };
   }
-  if (bundle?.installed === false) {
+  if (bundle?.installed === false && !isDeclaredInProfile(packageName)) {
     return { error: '该插件未安装到当前 profile，无法更新', errorCode: ERROR_CODES.notInstalled };
   }
   return undefined;
 }
 
 function readInstalledVersion(profileDir: string, packageName: string): string | undefined {
-  const path = join(profileDir, 'node_modules', packageName, 'package.json');
+  const nodeModulesRoot = resolve(profileDir, 'node_modules');
+  const pkgDir = resolve(nodeModulesRoot, packageName);
+  const rel = relative(nodeModulesRoot, pkgDir);
+  if (!rel || rel.startsWith('..') || isAbsolute(rel)) return undefined;
+  const manifestPath = join(pkgDir, 'package.json');
   try {
-    const pkg = JSON.parse(readFileSync(path, 'utf8'));
+    const pkg = JSON.parse(readFileSync(manifestPath, 'utf8'));
     return typeof pkg.version === 'string' && pkg.version.trim() ? pkg.version.trim() : undefined;
   } catch {
     return undefined;
@@ -323,12 +466,16 @@ interface PackageOrigin {
   declaredSpec?: string;
 }
 
-function resolvePackageOrigin(profileDir: string, packageName: string, explicitSource?: string): PackageOrigin {
-  const explicit = parseGithubSource(explicitSource);
-  if (explicit) return { isGithub: true, github: explicit, declaredSpec: explicitSource };
+/** Resolve package origin strictly from authoritative local profile manifest or host bundle metadata. */
+function resolvePackageOrigin(profileDir: string, packageName: string, hostBundleSource?: string): PackageOrigin {
   const spec = readProfileDependencies(profileDir)[packageName];
-  const github = parseGithubSource(spec);
-  return github ? { isGithub: true, github, declaredSpec: spec } : { isGithub: false, declaredSpec: spec };
+  const fromManifest = parseGithubSource(spec);
+  if (fromManifest) return { isGithub: true, github: fromManifest, declaredSpec: spec };
+  if (!spec && hostBundleSource) {
+    const fromHost = parseGithubSource(hostBundleSource);
+    if (fromHost) return { isGithub: true, github: fromHost, declaredSpec: hostBundleSource };
+  }
+  return { isGithub: false, declaredSpec: spec || hostBundleSource };
 }
 
 // --- network --------------------------------------------------------------------------
@@ -341,23 +488,6 @@ class RemoteError extends Error {
   }
 }
 
-function redactSecrets(input: string): string {
-  return String(input || '')
-    .replace(/\/\/[^/@\s]+:[^/@\s]+@/g, '//***:***@')
-    .replace(/(token|password|secret)=([^&\s]+)/gi, '$1=***');
-}
-
-function safeRegistryUrl(url: string | undefined): string | undefined {
-  if (!url) return undefined;
-  try {
-    const parsed = new URL(url);
-    parsed.username = '';
-    parsed.password = '';
-    return parsed.href;
-  } catch {
-    return url;
-  }
-}
 function encodePackageName(packageName: string): string {
   return encodeURIComponent(packageName).replace(/^%40/i, '@');
 }
@@ -463,9 +593,9 @@ async function resolveRemotePackage(
   packageName: string,
   profileDir: string,
   settings: PluginSettings,
-  source?: string
+  hostBundleSource?: string
 ): Promise<{ info: RemotePackageInfo; origin: PackageOrigin; registry: string }> {
-  const origin = resolvePackageOrigin(profileDir, packageName, source);
+  const origin = resolvePackageOrigin(profileDir, packageName, hostBundleSource);
   const registry = resolveRegistryUrl(settings.registry);
   if (origin.isGithub && origin.github) {
     const info = await fetchGithubPackageJson(origin.github);
@@ -512,30 +642,157 @@ function pnpmCandidates(): string[] {
 
 function createChildEnv(registry?: string): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {
-    ...process.env,
     ELECTRON_RUN_AS_NODE: '1',
+    GIT_TERMINAL_PROMPT: '0',
     npm_config_update_notifier: 'false',
     pnpm_config_update_notifier: 'false',
     npm_config_fund: 'false',
     npm_config_audit: 'false'
   };
+  for (const key of ALLOWED_CHILD_ENV_KEYS) {
+    const val = process.env[key];
+    if (typeof val === 'string') env[key] = val;
+  }
   if (registry) env.npm_config_registry = registry;
-  delete env.GITHUB_TOKEN;
-  delete env.GH_TOKEN;
   return env;
+}
+
+function formatWorkspaceExcludeScalar(entry: string): string {
+  if (/^[A-Za-z0-9][A-Za-z0-9@._/| -]*$/.test(entry) && !entry.includes(' #')) {
+    return entry;
+  }
+  return `"${entry.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+}
+
+function unquoteWorkspaceExcludeScalar(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')) {
+    return trimmed.slice(1, -1).replace(/\\"/g, '"').replace(/\\\\/g, '\\');
+  }
+  if (trimmed.length >= 2 && trimmed.startsWith("'") && trimmed.endsWith("'")) {
+    return trimmed.slice(1, -1).replace(/''/g, "'");
+  }
+  return trimmed.replace(/\s+#.*$/, '').trim();
+}
+
+function matchWorkspaceExcludeEntry(entry: string, packageName: string): { exactAll: boolean; versions?: string[] } | null {
+  if (entry === packageName) return { exactAll: true };
+  if (entry.startsWith(`${packageName}@`)) {
+    const rawVers = entry.slice(packageName.length + 1).trim();
+    const versions = rawVers
+      .split(/\s*\|\|\s*/)
+      .map(v => v.trim())
+      .filter(Boolean);
+    return { exactAll: false, versions };
+  }
+  return null;
+}
+
+/** Add a scoped single-package exemption (<packageName>@<targetVersion>) without disabling 24h protection for dependencies. */
+export function applyMinimumReleaseAgeExemptionYaml(
+  existingContent: string | null,
+  packageName: string,
+  targetVersion: string
+): string {
+  const eol = existingContent?.includes('\r\n') ? '\r\n' : '\n';
+  const newScalar = formatWorkspaceExcludeScalar(`${packageName}@${targetVersion}`);
+  if (!existingContent || !existingContent.trim()) {
+    return [`packages:`, `  - .`, ``, `minimumReleaseAgeExclude:`, `  - ${newScalar}`, ``].join(eol);
+  }
+
+  const lines = existingContent.split(/\r?\n/);
+  const keyLineIdx = lines.findIndex(line => /^minimumReleaseAgeExclude\s*:/.test(line));
+  if (keyLineIdx === -1) {
+    while (lines.length > 0 && lines[lines.length - 1].trim() === '') {
+      lines.pop();
+    }
+    lines.push('minimumReleaseAgeExclude:', `  - ${newScalar}`, '');
+    return lines.join(eol);
+  }
+
+  const keyMatch = lines[keyLineIdx].match(/^minimumReleaseAgeExclude\s*:(.*)$/);
+  const inlineRaw = (keyMatch?.[1] || '').replace(/\s+#.*$/, '').trim();
+  if (inlineRaw.startsWith('[') && inlineRaw.endsWith(']')) {
+    const inner = inlineRaw.slice(1, -1).trim();
+    const existingItems = inner
+      ? inner
+          .split(',')
+          .map(s => unquoteWorkspaceExcludeScalar(s))
+          .filter(Boolean)
+      : [];
+    let matched = false;
+    const nextItems: string[] = [];
+    for (const item of existingItems) {
+      const m = matchWorkspaceExcludeEntry(item, packageName);
+      if (!m) {
+        nextItems.push(item);
+        continue;
+      }
+      matched = true;
+      if (m.exactAll || (m.versions && m.versions.includes(targetVersion))) {
+        return existingContent;
+      }
+      nextItems.push(`${packageName}@${[...(m.versions || []), targetVersion].join(' || ')}`);
+    }
+    if (!matched) nextItems.push(`${packageName}@${targetVersion}`);
+    lines.splice(keyLineIdx, 1, 'minimumReleaseAgeExclude:', ...nextItems.map(it => `  - ${formatWorkspaceExcludeScalar(it)}`));
+    return lines.join(eol);
+  }
+
+  const listItems: Array<{ index: number; indent: string; entry: string }> = [];
+  let blockEndIdx = keyLineIdx;
+  for (let i = keyLineIdx + 1; i < lines.length; i++) {
+    const line = lines[i];
+    if (/^[^\s#-]/.test(line)) break;
+    const itemMatch = line.match(/^(\s*)-\s+(.*)$/);
+    if (itemMatch) {
+      listItems.push({
+        index: i,
+        indent: itemMatch[1] || '  ',
+        entry: unquoteWorkspaceExcludeScalar(itemMatch[2])
+      });
+      blockEndIdx = i;
+    }
+  }
+
+  for (const item of listItems) {
+    const m = matchWorkspaceExcludeEntry(item.entry, packageName);
+    if (!m) continue;
+    if (m.exactAll || (m.versions && m.versions.includes(targetVersion))) {
+      return existingContent;
+    }
+    const merged = formatWorkspaceExcludeScalar(`${packageName}@${[...(m.versions || []), targetVersion].join(' || ')}`);
+    lines[item.index] = `${item.indent}- ${merged}`;
+    return lines.join(eol);
+  }
+
+  const indent = listItems[0]?.indent || '  ';
+  lines.splice(blockEndIdx + 1, 0, `${indent}- ${newScalar}`);
+  return lines.join(eol);
+}
+
+function writeTargetedReleaseAgeExemption(profileDir: string, packageName: string, targetVersion: string): void {
+  const workspacePath = join(profileDir, 'pnpm-workspace.yaml');
+  const existing = existsSync(workspacePath) ? readFileSync(workspacePath, 'utf8') : null;
+  const next = applyMinimumReleaseAgeExemptionYaml(existing, packageName, targetVersion);
+  if (next !== existing) {
+    writeFileAtomicSync(workspacePath, next);
+  }
 }
 
 function buildInstallCommand(
   profileName: string,
   spec: string,
-  registry: string,
-  policyBypass: boolean
+  registry: string
 ): { command: string; args: string[]; env: NodeJS.ProcessEnv } | { error: string } {
+  if (!PROFILE_NAME_PATTERN.test(profileName)) {
+    return { error: 'profile 名称不合法' };
+  }
+  if (!spec || spec.startsWith('-')) {
+    return { error: '安装规格不合法' };
+  }
   const env = createChildEnv(registry);
-  const extraArgs = [
-    '--config.update-notifier=false',
-    ...(policyBypass ? ['--config.minimum-release-age=0'] : [])
-  ];
+  const extraArgs = ['--config.update-notifier=false'];
   const cliJs = desktopCliCandidates().find(candidate => existsSync(candidate));
   if (cliJs) {
     return {
@@ -548,7 +805,7 @@ function buildInstallCommand(
   if (pnpmJs) {
     return {
       command: process.execPath,
-      args: ['--expose-internals', pnpmJs, 'add', spec, `--registry=${registry}`, ...extraArgs],
+      args: ['--expose-internals', pnpmJs, 'add', spec, '--ignore-scripts', `--registry=${registry}`, ...extraArgs],
       env
     };
   }
@@ -590,7 +847,7 @@ function spawnCommand(
   env: NodeJS.ProcessEnv,
   timeoutMs: number
 ): Promise<InstallAttempt> {
-  return new Promise(resolve => {
+  return new Promise(resolvePromise => {
     let output = '';
     let settled = false;
     let timedOut = false;
@@ -606,7 +863,7 @@ function spawnCommand(
       settled = true;
       if (timer) clearTimeout(timer);
       if (forceTimer) clearTimeout(forceTimer);
-      resolve({ ok, output, error, timedOut });
+      resolvePromise({ ok, output, error, timedOut });
     };
 
     let child: any;
@@ -642,8 +899,8 @@ function spawnCommand(
   });
 }
 
-function spawnInstall(profileDir: string, profileName: string, spec: string, registry: string, policyBypass = false): Promise<InstallAttempt> {
-  const plan = buildInstallCommand(profileName, spec, registry, policyBypass);
+function spawnInstall(profileDir: string, profileName: string, spec: string, registry: string): Promise<InstallAttempt> {
+  const plan = buildInstallCommand(profileName, spec, registry);
   if ('error' in plan) return Promise.resolve({ ok: false, output: '', error: plan.error, timedOut: false });
   return spawnCommand(plan.command, plan.args, profileDir, plan.env, INSTALL_TIMEOUT_MS);
 }
@@ -657,12 +914,16 @@ function isSupplyChainPolicyFailure(output: string): boolean {
 async function installWithPolicyFallback(
   profileDir: string,
   profileName: string,
+  packageName: string,
+  targetVersion: string,
+  isGithub: boolean,
   spec: string,
   registry: string
 ): Promise<InstallAttempt> {
   const attempt = await spawnInstall(profileDir, profileName, spec, registry);
-  if (!attempt.ok && !attempt.timedOut && isSupplyChainPolicyFailure(attempt.output)) {
-    return spawnInstall(profileDir, profileName, spec, registry, true);
+  if (!attempt.ok && !attempt.timedOut && !isGithub && isSupplyChainPolicyFailure(attempt.output)) {
+    writeTargetedReleaseAgeExemption(profileDir, packageName, targetVersion);
+    return spawnInstall(profileDir, profileName, spec, registry);
   }
   return attempt;
 }
@@ -670,21 +931,30 @@ async function installWithPolicyFallback(
 interface Snapshot {
   manifest: string | null;
   lockfile: string | null;
+  workspace: string | null;
 }
 
 function captureSnapshot(profileDir: string): Snapshot {
   const manifestPath = join(profileDir, 'package.json');
   const lockfilePath = join(profileDir, 'pnpm-lock.yaml');
+  const workspacePath = join(profileDir, 'pnpm-workspace.yaml');
   return {
     manifest: existsSync(manifestPath) ? readFileSync(manifestPath, 'utf8') : null,
-    lockfile: existsSync(lockfilePath) ? readFileSync(lockfilePath, 'utf8') : null
+    lockfile: existsSync(lockfilePath) ? readFileSync(lockfilePath, 'utf8') : null,
+    workspace: existsSync(workspacePath) ? readFileSync(workspacePath, 'utf8') : null
   };
 }
 
 function restoreSnapshot(profileDir: string, snapshot: Snapshot): boolean {
   try {
-    if (snapshot.manifest !== null) writeFileSync(join(profileDir, 'package.json'), snapshot.manifest, 'utf8');
-    if (snapshot.lockfile !== null) writeFileSync(join(profileDir, 'pnpm-lock.yaml'), snapshot.lockfile, 'utf8');
+    if (snapshot.manifest !== null) writeFileAtomicSync(join(profileDir, 'package.json'), snapshot.manifest);
+    if (snapshot.lockfile !== null) writeFileAtomicSync(join(profileDir, 'pnpm-lock.yaml'), snapshot.lockfile);
+    const workspacePath = join(profileDir, 'pnpm-workspace.yaml');
+    if (snapshot.workspace !== null) {
+      writeFileAtomicSync(workspacePath, snapshot.workspace);
+    } else if (existsSync(workspacePath)) {
+      rmSync(workspacePath, { force: true });
+    }
     return true;
   } catch {
     return false;
@@ -703,8 +973,7 @@ async function alignNodeModulesAfterRollback(profileDir: string): Promise<'align
       '--frozen-lockfile',
       '--prefer-offline',
       '--ignore-scripts',
-      '--config.update-notifier=false',
-      '--config.minimum-release-age=0'
+      '--config.update-notifier=false'
     ],
     profileDir,
     createChildEnv(),
@@ -734,14 +1003,14 @@ async function rollbackAfterFailure(
 async function performUpdate(
   config: any,
   profile: { dir: string; profileName: string },
-  params: DoUpdateParams,
+  params: DoUpdateParams & { hostBundleSource?: string },
   refresh: () => Promise<void>
 ): Promise<DoUpdateResult> {
   const { packageName } = params;
   const { dir: profileDir, profileName } = profile;
   const settings = readSettings(config);
 
-  const origin = resolvePackageOrigin(profileDir, packageName, params.source);
+  const origin = resolvePackageOrigin(profileDir, packageName, params.hostBundleSource);
   const currentVersion = readInstalledVersion(profileDir, packageName);
   let registryUsed = resolveRegistryUrl(settings.registry);
   let targetVersion = params.targetVersion;
@@ -768,16 +1037,33 @@ async function performUpdate(
   }
 
   const snapshot = captureSnapshot(profileDir);
-  let attempt = await installWithPolicyFallback(profileDir, profileName, spec, registryUsed);
+  let attempt = await installWithPolicyFallback(
+    profileDir,
+    profileName,
+    packageName,
+    targetVersion,
+    origin.isGithub,
+    spec,
+    registryUsed
+  );
 
   if (
     !attempt.ok &&
     !attempt.timedOut &&
+    !isSupplyChainPolicyFailure(attempt.output) &&
     settings.fallbackToOfficial &&
     normalizeRegistryUrl(registryUsed) !== OFFICIAL_REGISTRY
   ) {
     registryUsed = OFFICIAL_REGISTRY;
-    attempt = await installWithPolicyFallback(profileDir, profileName, spec, registryUsed);
+    attempt = await installWithPolicyFallback(
+      profileDir,
+      profileName,
+      packageName,
+      targetVersion,
+      origin.isGithub,
+      spec,
+      registryUsed
+    );
   }
 
   if (!attempt.ok) {
@@ -837,6 +1123,15 @@ function errorResponse(payload: Record<string, any>, errorCode: ErrorCode, error
   return jsonResponse({ ...payload, ok: false, error, errorCode }, status);
 }
 
+function verifyUpdaterRequest(req: Request): Response | null {
+  const headerVal = req.headers.get(UPDATER_REQUEST_HEADER);
+  const contentType = (req.headers.get('content-type') || '').toLowerCase();
+  if (headerVal !== '1' || !contentType.includes('application/json')) {
+    return errorResponse({}, ERROR_CODES.forbidden, '请求安全校验未通过', 403);
+  }
+  return null;
+}
+
 async function parseJsonBody(req: Request): Promise<Record<string, any>> {
   try {
     const body = await req.json();
@@ -848,15 +1143,16 @@ async function parseJsonBody(req: Request): Promise<Record<string, any>> {
 
 // --- Plugin entry point ---------------------------------------------------------------
 
-export function apply(ctx: any, config: any) {
-  const conn = ctx.get('connection');
-  const registerFetch = conn?.fetch?.register?.bind(conn.fetch);
-  if (typeof registerFetch !== 'function') return;
+export function apply(ctx: any, config?: any) {
+  let disposed = false;
+  ctx.effect?.(() => () => {
+    disposed = true;
+  }, 'dsh-plugins-update: lifecycle cleanup');
 
   const refreshAfterInstall = async () => {
     let reconciled = false;
     try {
-      const hmr = ctx.get?.('hmr');
+      const hmr = getService(ctx, ['hmr']);
       if (hmr?.runExclusive && typeof hmr.reconcileProfile === 'function') {
         await hmr.runExclusive(() => hmr.reconcileProfile([]));
         reconciled = true;
@@ -864,7 +1160,7 @@ export function apply(ctx: any, config: any) {
     } catch {}
     if (!reconciled) {
       try {
-        const packages = ctx.get?.('pluginPackages');
+        const packages = getService(ctx, ['pluginPackages']);
         if (packages?.refresh) await packages.refresh();
       } catch {}
     }
@@ -883,208 +1179,238 @@ export function apply(ctx: any, config: any) {
     inFlightCheckAll = null;
   });
 
-  // 1. Check for a newer version of a single package.
-  ctx.effect(
-    () =>
-      registerFetch({
-        path: CHECK_PATH,
-        methods: ['POST'],
-        requestBody: 'buffered',
-        fetch: async (req: Request) => {
-          let packageName = '';
-          try {
-            const body = await parseJsonBody(req);
-            packageName = readPackageName(body?.packageName) ?? '';
-            if (!packageName) {
+  // Register HTTP routes (decoupled from top-level inject for host upgrade resilience).
+  let routesRegistered = false;
+  const registerRoutes = (conn: any, scopeCtx: any = ctx) => {
+    if (routesRegistered || disposed) return;
+    const registerFetch = conn?.fetch?.register?.bind(conn.fetch);
+    if (typeof registerFetch !== 'function') return;
+    routesRegistered = true;
+    scopeCtx.effect?.(() => () => {
+      routesRegistered = false;
+    }, 'dsh-plugins-update: routes registration state');
+
+    // 1. Check for a newer version of a single package.
+    scopeCtx.effect(
+      () =>
+        registerFetch({
+          path: CHECK_PATH,
+          methods: ['POST'],
+          requestBody: 'buffered',
+          fetch: async (req: Request) => {
+            const rejected = verifyUpdaterRequest(req);
+            if (rejected) return rejected;
+
+            let packageName = '';
+            try {
+              const body = await parseJsonBody(req);
+              packageName = readPackageName(body?.packageName) ?? '';
+              if (!packageName) {
+                return errorResponse(
+                  { packageName: '', hasUpdate: false },
+                  ERROR_CODES.invalidPackageName,
+                  'packageName 必须是合法的 npm 包名',
+                  400
+                );
+              }
+              const bundle = await readBundleInfo(ctx, packageName);
+              const blocked = bundleGuardError(packageName, bundle);
+              if (blocked) return errorResponse({ packageName, hasUpdate: false }, blocked.errorCode, blocked.error);
+              const { dir } = resolveProfileDir(packageName);
+              const currentVersion = readInstalledVersion(dir, packageName) || body?.currentVersion || '0.0.0';
+              const settings = readSettings(config);
+              const { info, origin, registry } = await resolveRemotePackage(
+                packageName,
+                dir,
+                settings,
+                bundle?.source
+              );
+              const result: CheckUpdateResult = {
+                ok: true,
+                packageName,
+                currentVersion,
+                latestVersion: info.version,
+                hasUpdate: compareSemver(info.version, currentVersion) > 0,
+                source: origin.declaredSpec || bundle?.source,
+                isGithub: info.isGithub,
+                registry: safeRegistryUrl(registry),
+                alwaysShowDetailButton: settings.alwaysShowDetailButton
+              };
+              return jsonResponse(result);
+            } catch (error: any) {
+              const errorCode = error instanceof RemoteError ? error.errorCode : ERROR_CODES.unknown;
               return errorResponse(
-                { packageName: '', hasUpdate: false },
-                ERROR_CODES.invalidPackageName,
-                'packageName 必须是合法的 npm 包名',
-                400
+                { packageName, hasUpdate: false },
+                errorCode,
+                redactSecrets(error?.message || '检查更新失败')
               );
             }
-            const bundle = await readBundleInfo(ctx, packageName);
-            const blocked = bundleGuardError(packageName, bundle);
-            if (blocked) return errorResponse({ packageName, hasUpdate: false }, blocked.errorCode, blocked.error);
-            const { dir } = resolveProfileDir(packageName);
-            const currentVersion = readInstalledVersion(dir, packageName) || body?.currentVersion || '0.0.0';
-            const settings = readSettings(config);
-            const { info, origin, registry } = await resolveRemotePackage(
-              packageName,
-              dir,
-              settings,
-              typeof body?.source === 'string' ? body.source : bundle?.source
-            );
-            const result: CheckUpdateResult = {
-              ok: true,
-              packageName,
-              currentVersion,
-              latestVersion: info.version,
-              hasUpdate: compareSemver(info.version, currentVersion) > 0,
-              source: origin.declaredSpec || bundle?.source,
-              isGithub: info.isGithub,
-              registry: safeRegistryUrl(registry),
-              alwaysShowDetailButton: settings.alwaysShowDetailButton
-            };
-            return jsonResponse(result);
-          } catch (error: any) {
-            const errorCode = error instanceof RemoteError ? error.errorCode : ERROR_CODES.unknown;
-            return errorResponse(
-              { packageName, hasUpdate: false },
-              errorCode,
-              redactSecrets(error?.message || '检查更新失败')
-            );
           }
-        }
-      }),
-    'dsh-plugins-update: check route'
-  );
+        }),
+      'dsh-plugins-update: check route'
+    );
 
-  // 1b. Batch check all installed third-party packages on startup (skipping already-known unapplied updates).
-  ctx.effect(
-    () =>
-      registerFetch({
-        path: CHECK_ALL_PATH,
-        methods: ['POST'],
-        requestBody: 'buffered',
-        fetch: async (req: Request) => {
-          try {
-            const body = await parseJsonBody(req);
-            const force = body?.force === true;
-            const reconcile = body?.reconcile === true;
-            const rawKnown: Record<string, unknown> =
-              body?.knownUpdates && typeof body.knownUpdates === 'object' ? body.knownUpdates : {};
+    // 1b. Batch check all installed third-party packages on startup (skipping already-known unapplied updates).
+    scopeCtx.effect(
+      () =>
+        registerFetch({
+          path: CHECK_ALL_PATH,
+          methods: ['POST'],
+          requestBody: 'buffered',
+          fetch: async (req: Request) => {
+            const rejected = verifyUpdaterRequest(req);
+            if (rejected) return rejected;
 
-            const runBatch = async (): Promise<Record<string, string>> => {
-              const installed = await listInstalledThirdPartyPackages(ctx);
-              const settings = readSettings(config);
-              const updatable: Record<string, string> = {};
-              const toProbe: InstalledThirdPartyPackage[] = [];
+            try {
+              const body = await parseJsonBody(req);
+              const force = body?.force === true;
+              const reconcile = body?.reconcile === true;
+              const rawKnown: Record<string, unknown> =
+                body?.knownUpdates && typeof body.knownUpdates === 'object' ? body.knownUpdates : {};
 
-              for (const item of installed) {
-                const knownVer = !force ? readTargetVersion(rawKnown[item.packageName]) : undefined;
-                if (typeof knownVer === 'string' && compareSemver(knownVer, item.currentVersion) > 0) {
-                  // Already known to have an unapplied update; skip remote probe.
-                  updatable[item.packageName] = knownVer;
-                } else {
-                  toProbe.push(item);
-                }
-              }
+              const runBatch = async (): Promise<Record<string, string>> => {
+                const installed = await listInstalledThirdPartyPackages(ctx);
+                const settings = readSettings(config);
+                const updatable: Record<string, string> = {};
+                const toProbe: InstalledThirdPartyPackage[] = [];
 
-              const concurrency = 4;
-              let cursor = 0;
-              const workers = Array.from({ length: Math.min(concurrency, toProbe.length) }, async () => {
-                while (cursor < toProbe.length) {
-                  const current = toProbe[cursor++];
-                  if (!current) break;
-                  try {
-                    const { info } = await resolveRemotePackage(
-                      current.packageName,
-                      current.dir,
-                      settings,
-                      current.source
-                    );
-                    if (compareSemver(info.version, current.currentVersion) > 0) {
-                      updatable[current.packageName] = info.version;
-                    }
-                  } catch {
-                    // Ignore single-package network errors during background startup probe.
+                for (const item of installed) {
+                  const knownVer = !force ? readTargetVersion(rawKnown[item.packageName]) : undefined;
+                  if (typeof knownVer === 'string' && compareSemver(knownVer, item.currentVersion) > 0) {
+                    // Already known to have an unapplied update; skip remote probe.
+                    updatable[item.packageName] = knownVer;
+                  } else {
+                    toProbe.push(item);
                   }
                 }
-              });
 
-              await Promise.all(workers);
-              return updatable;
-            };
+                const concurrency = 4;
+                let cursor = 0;
+                const workers = Array.from({ length: Math.min(concurrency, toProbe.length) }, async () => {
+                  while (cursor < toProbe.length) {
+                    const current = toProbe[cursor++];
+                    if (!current) break;
+                    try {
+                      const { info } = await resolveRemotePackage(
+                        current.packageName,
+                        current.dir,
+                        settings,
+                        current.source
+                      );
+                      if (compareSemver(info.version, current.currentVersion) > 0) {
+                        updatable[current.packageName] = info.version;
+                      }
+                    } catch {
+                      // Ignore single-package network errors during background startup probe.
+                    }
+                  }
+                });
 
-            let task: Promise<Record<string, string>>;
-            if (!force && !reconcile && inFlightCheckAll) {
-              task = inFlightCheckAll;
-            } else {
-              task = runBatch().finally(() => {
-                if (inFlightCheckAll === task) inFlightCheckAll = null;
-              });
-              inFlightCheckAll = task;
-            }
+                await Promise.all(workers);
+                return updatable;
+              };
 
-            const updatable = await task;
-            const settings = readSettings(config);
-            const result: CheckAllResult = {
-              ok: true,
-              updatable,
-              registry: safeRegistryUrl(resolveRegistryUrl(settings.registry)),
-              alwaysShowDetailButton: settings.alwaysShowDetailButton
-            };
-            return jsonResponse(result);
-          } catch (error: any) {
-            const errorCode = error instanceof RemoteError ? error.errorCode : ERROR_CODES.unknown;
-            return errorResponse(
-              { updatable: {} },
-              errorCode,
-              redactSecrets(error?.message || '批量检查更新失败')
-            );
-          }
-        }
-      }),
-    'dsh-plugins-update: check-all route'
-  );
+              let task: Promise<Record<string, string>>;
+              if (!force && !reconcile && inFlightCheckAll) {
+                task = inFlightCheckAll;
+              } else {
+                task = runBatch().finally(() => {
+                  if (inFlightCheckAll === task) inFlightCheckAll = null;
+                });
+                inFlightCheckAll = task;
+              }
 
-  // 2. Run one synchronous update. No progress job and no polling.
-  ctx.effect(
-    () =>
-      registerFetch({
-        path: UPDATE_PATH,
-        methods: ['POST'],
-        requestBody: 'buffered',
-        fetch: async (req: Request) => {
-          let packageName = '';
-          try {
-            const body = await parseJsonBody(req);
-            packageName = readPackageName(body?.packageName) ?? '';
-            if (!packageName) {
-              return errorResponse({ packageName: '' }, ERROR_CODES.invalidPackageName, 'packageName 必须是合法的 npm 包名', 400);
-            }
-            const targetVersion = readTargetVersion(body?.targetVersion);
-            if (targetVersion === null) {
-              return errorResponse({ packageName }, ERROR_CODES.invalidTargetVersion, 'targetVersion 必须是合法的语义化版本', 400);
-            }
-            const bundle = await readBundleInfo(ctx, packageName);
-            const blocked = bundleGuardError(packageName, bundle);
-            if (blocked) return errorResponse({ packageName }, blocked.errorCode, blocked.error);
-
-            const profile = resolveProfileDir(packageName);
-            if (!existsSync(join(profile.dir, 'package.json'))) {
-              return errorResponse({ packageName }, ERROR_CODES.profileNotFound, '找不到可用的 DSH profile 目录');
-            }
-            if (runningProfiles.has(profile.dir)) {
-              return errorResponse({ packageName }, ERROR_CODES.installInProgress, '另一个插件正在更新，请稍后再试');
-            }
-
-            runningProfiles.add(profile.dir);
-            try {
-              const result = await performUpdate(
-                config,
-                profile,
-                {
-                  packageName,
-                  targetVersion,
-                  source: typeof body?.source === 'string' ? body.source : bundle?.source
-                },
-                refreshAfterInstall
-              );
+              const updatable = await task;
+              const settings = readSettings(config);
+              const result: CheckAllResult = {
+                ok: true,
+                updatable,
+                registry: safeRegistryUrl(resolveRegistryUrl(settings.registry)),
+                alwaysShowDetailButton: settings.alwaysShowDetailButton
+              };
               return jsonResponse(result);
-            } finally {
-              runningProfiles.delete(profile.dir);
+            } catch (error: any) {
+              const errorCode = error instanceof RemoteError ? error.errorCode : ERROR_CODES.unknown;
+              return errorResponse(
+                { updatable: {} },
+                errorCode,
+                redactSecrets(error?.message || '批量检查更新失败')
+              );
             }
-          } catch (error: any) {
-            return errorResponse(
-              { packageName },
-              error instanceof RemoteError ? error.errorCode : ERROR_CODES.unknown,
-              redactSecrets(error?.message || '更新失败')
-            );
           }
-        }
-      }),
-    'dsh-plugins-update: update route'
-  );
+        }),
+      'dsh-plugins-update: check-all route'
+    );
+
+    // 2. Run one synchronous update. No progress job and no polling.
+    scopeCtx.effect(
+      () =>
+        registerFetch({
+          path: UPDATE_PATH,
+          methods: ['POST'],
+          requestBody: 'buffered',
+          fetch: async (req: Request) => {
+            const rejected = verifyUpdaterRequest(req);
+            if (rejected) return rejected;
+
+            let packageName = '';
+            try {
+              const body = await parseJsonBody(req);
+              packageName = readPackageName(body?.packageName) ?? '';
+              if (!packageName) {
+                return errorResponse({ packageName: '' }, ERROR_CODES.invalidPackageName, 'packageName 必须是合法的 npm 包名', 400);
+              }
+              const targetVersion = readTargetVersion(body?.targetVersion);
+              if (targetVersion === null) {
+                return errorResponse({ packageName }, ERROR_CODES.invalidTargetVersion, 'targetVersion 必须是合法的语义化版本', 400);
+              }
+              const bundle = await readBundleInfo(ctx, packageName);
+              const blocked = bundleGuardError(packageName, bundle);
+              if (blocked) return errorResponse({ packageName }, blocked.errorCode, blocked.error);
+
+              const profile = resolveProfileDir(packageName);
+              if (!existsSync(join(profile.dir, 'package.json'))) {
+                return errorResponse({ packageName }, ERROR_CODES.profileNotFound, '找不到可用的 DSH profile 目录');
+              }
+              if (runningProfiles.has(profile.dir)) {
+                return errorResponse({ packageName }, ERROR_CODES.installInProgress, '另一个插件正在更新，请稍后再试');
+              }
+
+              runningProfiles.add(profile.dir);
+              try {
+                const result = await performUpdate(
+                  config,
+                  profile,
+                  {
+                    packageName,
+                    targetVersion,
+                    hostBundleSource: bundle?.source
+                  },
+                  refreshAfterInstall
+                );
+                return jsonResponse(result);
+              } finally {
+                runningProfiles.delete(profile.dir);
+              }
+            } catch (error: any) {
+              return errorResponse(
+                { packageName },
+                error instanceof RemoteError ? error.errorCode : ERROR_CODES.unknown,
+                redactSecrets(error?.message || '更新失败')
+              );
+            }
+          }
+        }),
+      'dsh-plugins-update: update route'
+    );
+  };
+
+  const immediateConn = getService(ctx, ['connection']);
+  if (immediateConn) {
+    registerRoutes(immediateConn, ctx);
+  } else if (typeof ctx.inject === 'function') {
+    ctx.inject(['connection'], (connCtx: any) => {
+      registerRoutes(connCtx?.get?.('connection') ?? connCtx?.connection, connCtx);
+    });
+  }
 }

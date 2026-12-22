@@ -1,6 +1,6 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Button, Modal, Tag } from '@deepseek-ai/dsh-client-ui-primitives';
+import type * as DshPrimitives from '@deepseek-ai/dsh-client-ui-primitives/client';
 import {
   CHECK_ALL_PATH,
   CHECK_PATH,
@@ -10,6 +10,7 @@ import {
   OFFICIAL_REGISTRY,
   PLUGIN_NAME,
   UPDATE_PATH,
+  UPDATER_REQUEST_HEADER,
   isOfficialPackageName,
   normalizeRegistryUrl,
   resolveRegistryUrl,
@@ -26,9 +27,325 @@ import {
 } from './types.js';
 import { en, zh } from './locales.js';
 
+declare const require: ((id: string) => any) | undefined;
+
 const CHECK_TIMEOUT_MS = 15_000;
 const BATCH_CHECK_TIMEOUT_MS = 25_000;
 const UPDATE_TIMEOUT_MS = 300_000;
+
+// --- Guarded DSH UI Primitives loader & self-defense components -----------------------
+
+interface LoadedPrimitives {
+  Button?: typeof DshPrimitives.Button;
+  Modal?: typeof DshPrimitives.Modal;
+  Switch?: typeof DshPrimitives.Switch;
+  Tag?: typeof DshPrimitives.Tag;
+}
+
+function loadDshPrimitives(): LoadedPrimitives {
+  if (typeof require !== 'function') return {};
+  // Prefer the DSH 0.2.3-alpha.3+ / 0.3.0 "/client" subpath, falling back to package root for older DSH releases.
+  try {
+    const mod = require('@deepseek-ai/dsh-client-ui-primitives/client');
+    if (mod && typeof mod === 'object') return mod as LoadedPrimitives;
+  } catch {}
+  try {
+    const mod = require('@deepseek-ai/dsh-client-ui-primitives');
+    if (mod && typeof mod === 'object') return mod as LoadedPrimitives;
+  } catch {}
+  return {};
+}
+
+const { Button, Modal, Switch, Tag } = loadDshPrimitives();
+
+function isUsableComponent(comp: unknown): comp is React.ComponentType<any> {
+  return typeof comp === 'function' || (typeof comp === 'object' && comp !== null);
+}
+
+interface SafeErrorBoundaryProps {
+  fallback?: React.ReactNode;
+  children?: React.ReactNode;
+}
+
+class SafeErrorBoundary extends React.Component<SafeErrorBoundaryProps, { hasError: boolean }> {
+  constructor(props: SafeErrorBoundaryProps) {
+    super(props);
+    this.state = { hasError: false };
+  }
+
+  static getDerivedStateFromError(): { hasError: boolean } {
+    return { hasError: true };
+  }
+
+  componentDidCatch(): void {
+    // Isolate failures inside our own plugin UI so the DSH host page never crashes.
+  }
+
+  render(): React.ReactNode {
+    if (this.state.hasError) {
+      return this.props.fallback ?? null;
+    }
+    return this.props.children;
+  }
+}
+
+const SafeButton: React.FC<any> = ({ variant = 'outline', size = 'md', style, children, disabled, ...rest }) => {
+  const isPrimary = variant === 'primary';
+  const isSm = size === 'sm';
+  const fallback = (
+    <button
+      type="button"
+      disabled={disabled}
+      style={{
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 4,
+        padding: isSm ? '4px 10px' : '6px 14px',
+        fontSize: isSm ? 12 : 13,
+        fontWeight: 500,
+        borderRadius: 6,
+        border: isPrimary
+          ? '1px solid var(--dsw-alias-primary, #2563eb)'
+          : '1px solid var(--dsw-alias-border-l1, #cbd5e1)',
+        background: isPrimary
+          ? 'var(--dsw-alias-primary, #2563eb)'
+          : 'var(--dsw-alias-bg-elevated, #ffffff)',
+        color: isPrimary ? '#ffffff' : 'var(--dsw-alias-label-primary, #1e293b)',
+        opacity: disabled ? 0.5 : 1,
+        cursor: disabled ? 'not-allowed' : 'pointer',
+        lineHeight: 1.4,
+        whiteSpace: 'nowrap',
+        transition: 'opacity 160ms cubic-bezier(0.16, 1, 0.3, 1)',
+        ...style
+      }}
+      {...rest}
+    >
+      {children}
+    </button>
+  );
+
+  if (!isUsableComponent(Button)) return fallback;
+  return (
+    <SafeErrorBoundary fallback={fallback}>
+      <Button variant={variant} size={size} style={style} disabled={disabled} {...rest}>
+        {children}
+      </Button>
+    </SafeErrorBoundary>
+  );
+};
+
+const SafeTag: React.FC<{
+  tone?: 'info' | 'danger' | 'success';
+  style?: React.CSSProperties;
+  title?: string;
+  children?: React.ReactNode;
+}> = ({ tone = 'info', style, children, ...rest }) => {
+  const palette =
+    tone === 'danger'
+      ? {
+          bg: 'rgba(220, 38, 38, 0.12)',
+          border: 'rgba(220, 38, 38, 0.32)',
+          color: 'var(--dsw-alias-danger, #dc2626)'
+        }
+      : tone === 'success'
+        ? {
+            bg: 'rgba(22, 163, 74, 0.12)',
+            border: 'rgba(22, 163, 74, 0.3)',
+            color: '#15803d'
+          }
+        : {
+            bg: 'rgba(37, 99, 235, 0.1)',
+            border: 'rgba(37, 99, 235, 0.25)',
+            color: 'var(--dsw-alias-primary, #2563eb)'
+          };
+
+  const fallback = (
+    <span
+      style={{
+        display: 'inline-flex',
+        alignItems: 'center',
+        padding: '1px 7px',
+        fontSize: 11,
+        fontWeight: 500,
+        borderRadius: 999,
+        border: `1px solid ${palette.border}`,
+        background: palette.bg,
+        color: palette.color,
+        lineHeight: 1.5,
+        whiteSpace: 'nowrap',
+        fontVariantNumeric: 'tabular-nums',
+        ...style
+      }}
+      {...rest}
+    >
+      {children}
+    </span>
+  );
+
+  if (!isUsableComponent(Tag)) return fallback;
+  return (
+    <SafeErrorBoundary fallback={fallback}>
+      <Tag tone={tone} style={style} {...rest}>
+        {children}
+      </Tag>
+    </SafeErrorBoundary>
+  );
+};
+
+interface SafeSwitchProps {
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  label: string;
+  disabled?: boolean;
+}
+
+const SafeSwitch: React.FC<SafeSwitchProps> = ({ checked, onChange, label, disabled = false }) => {
+  const fallback = (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      disabled={disabled}
+      onClick={() => {
+        if (!disabled) onChange(!checked);
+      }}
+      style={{
+        position: 'relative',
+        display: 'inline-flex',
+        alignItems: 'center',
+        width: 36,
+        height: 20,
+        padding: 2,
+        borderRadius: 999,
+        border: 'none',
+        boxSizing: 'border-box',
+        flexShrink: 0,
+        background: checked
+          ? 'var(--dsw-alias-label-primary, #111827)'
+          : 'var(--dsw-alias-border-l1, #cbd5e1)',
+        opacity: disabled ? 0.45 : 1,
+        cursor: disabled ? 'not-allowed' : 'pointer',
+        transition: 'background-color 180ms cubic-bezier(0.16, 1, 0.3, 1)'
+      }}
+    >
+      <span
+        aria-hidden="true"
+        style={{
+          width: 16,
+          height: 16,
+          borderRadius: 999,
+          background: '#ffffff',
+          boxShadow: '0 1px 2px rgba(0, 0, 0, 0.18)',
+          transform: checked ? 'translateX(16px)' : 'translateX(0)',
+          transition: 'transform 180ms cubic-bezier(0.16, 1, 0.3, 1)'
+        }}
+      />
+    </button>
+  );
+
+  if (!isUsableComponent(Switch)) return fallback;
+  return (
+    <SafeErrorBoundary fallback={fallback}>
+      <span style={{ display: 'inline-flex', alignItems: 'center', flexShrink: 0 }}>
+        <Switch checked={checked} onChange={onChange} label={label} disabled={disabled} />
+      </span>
+    </SafeErrorBoundary>
+  );
+};
+
+const SafeModal: React.FC<any> = ({ open, onClose, title, description, footer, closeLabel }) => {
+  if (!open) return null;
+  const fallback = (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={title}
+      onClick={() => onClose?.()}
+      style={{
+        position: 'fixed',
+        inset: 0,
+        zIndex: 1000,
+        background: 'rgba(15, 23, 42, 0.48)',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        padding: 16
+      }}
+    >
+      <div
+        onClick={event => event.stopPropagation()}
+        style={{
+          width: '100%',
+          maxWidth: 440,
+          borderRadius: 12,
+          padding: 20,
+          background: 'var(--dsw-alias-bg-elevated, #ffffff)',
+          color: 'var(--dsw-alias-label-primary, #1e293b)',
+          border: '1px solid var(--dsw-alias-border-l1, #e2e8f0)',
+          boxShadow: '0 16px 40px rgba(15, 23, 42, 0.18)',
+          boxSizing: 'border-box'
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 8 }}>
+          <div style={{ fontSize: 16, fontWeight: 600 }}>{title}</div>
+          <button
+            type="button"
+            aria-label={closeLabel || 'Close'}
+            onClick={() => onClose?.()}
+            style={{
+              border: 'none',
+              background: 'transparent',
+              color: 'var(--dsw-alias-label-secondary, #64748b)',
+              cursor: 'pointer',
+              fontSize: 18,
+              lineHeight: 1,
+              padding: '4px 8px'
+            }}
+          >
+            ×
+          </button>
+        </div>
+        {description && (
+          <div style={{ fontSize: 13, color: 'var(--dsw-alias-label-secondary, #64748b)', lineHeight: 1.6, marginBottom: 12 }}>
+            {description}
+          </div>
+        )}
+        {footer && <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 16 }}>{footer}</div>}
+      </div>
+    </div>
+  );
+
+  if (!isUsableComponent(Modal)) return fallback;
+  return (
+    <SafeErrorBoundary fallback={fallback}>
+      <Modal open={open} onClose={onClose} title={title} closeLabel={closeLabel} description={description} footer={footer} />
+    </SafeErrorBoundary>
+  );
+};
+
+// --- HTTP helper with required anti-CSRF header ---------------------------------------
+
+async function postUpdaterRequest<T>(
+  path: string,
+  body: unknown,
+  signal?: AbortSignal
+): Promise<{ status: number; payload: T | null }> {
+  const response = await fetch(path, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      [UPDATER_REQUEST_HEADER]: '1'
+    },
+    body: JSON.stringify(body),
+    signal
+  });
+  const payload = (await response.json().catch(() => null)) as T | null;
+  return { status: response.status, payload };
+}
+
+// --- Locale bridge (supports optional / delayed locale service) -----------------------
 
 const DEFAULT_SETTINGS: PluginSettings = {
   registry: 'npmjs',
@@ -45,6 +362,13 @@ interface LocaleServiceLike {
   bind?: (namespace: string) => Translator;
   getSnapshot?: () => { revision?: number; [key: string]: unknown };
   subscribe?: (listener: () => void) => (() => void) | void;
+}
+
+interface DynamicLocaleBridge {
+  t: Translator;
+  getRevision: () => number;
+  subscribe: (listener: () => void) => () => void;
+  attach: (ctx: any, locale: LocaleServiceLike | undefined) => void;
 }
 
 function interpolate(template: string, params?: TranslateParams): string {
@@ -114,34 +438,74 @@ function registerLocaleDictionaries(ctx: any, locale: LocaleServiceLike | undefi
   register();
 }
 
-function useLocaleRevision(locale: LocaleServiceLike | undefined): number {
-  const readRevision = () => {
-    try {
-      const snapshot = locale?.getSnapshot?.();
-      return typeof snapshot?.revision === 'number' ? snapshot.revision : 0;
-    } catch {
-      return 0;
+function createDynamicLocaleBridge(initialCtx: any): DynamicLocaleBridge {
+  let activeLocale = getLocaleService(initialCtx);
+  let activeTranslator = createTranslator(activeLocale);
+  let revisionCounter = 0;
+  let unsubscribeLocale: (() => void) | void;
+  const listeners = new Set<() => void>();
+
+  const bump = () => {
+    revisionCounter += 1;
+    for (const fn of listeners) {
+      try {
+        fn();
+      } catch {}
     }
   };
-  const [revision, setRevision] = useState<number>(readRevision);
-  useEffect(() => {
-    if (!locale || typeof locale.subscribe !== 'function') return undefined;
-    const sync = () => setRevision(readRevision());
-    let unsubscribe: (() => void) | void;
-    try {
-      unsubscribe = locale.subscribe(sync);
-    } catch {
-      return undefined;
+
+  const attach = (targetCtx: any, nextLocale: LocaleServiceLike | undefined) => {
+    if (!nextLocale) return;
+    if (typeof unsubscribeLocale === 'function') {
+      try {
+        unsubscribeLocale();
+      } catch {}
+      unsubscribeLocale = undefined;
     }
-    sync();
-    return () => {
-      if (typeof unsubscribe === 'function') {
-        try {
-          unsubscribe();
-        } catch {}
+    activeLocale = nextLocale;
+    registerLocaleDictionaries(targetCtx, nextLocale);
+    activeTranslator = createTranslator(nextLocale);
+    if (typeof nextLocale.subscribe === 'function') {
+      try {
+        unsubscribeLocale = nextLocale.subscribe(bump);
+      } catch {}
+    }
+    bump();
+  };
+
+  if (activeLocale) {
+    attach(initialCtx, activeLocale);
+  }
+
+  return {
+    t: (key, params) => activeTranslator(key, params),
+    getRevision: () => {
+      try {
+        const snap = activeLocale?.getSnapshot?.();
+        const hostRev = typeof snap?.revision === 'number' ? snap.revision : 0;
+        return revisionCounter * 1000 + hostRev;
+      } catch {
+        return revisionCounter;
       }
-    };
-  }, [locale]);
+    },
+    subscribe: listener => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    attach
+  };
+}
+
+function useLocaleRevision(bridge: DynamicLocaleBridge): number {
+  const [revision, setRevision] = useState<number>(() => bridge.getRevision());
+  useEffect(() => {
+    const sync = () => setRevision(bridge.getRevision());
+    const off = bridge.subscribe(sync);
+    sync();
+    return off;
+  }, [bridge]);
   return revision;
 }
 
@@ -156,7 +520,8 @@ const ERROR_KEY_BY_CODE: Record<string, string> = {
   [ERROR_CODES.installFailed]: 'error.installFailed',
   [ERROR_CODES.timeout]: 'error.timeout',
   [ERROR_CODES.verificationFailed]: 'error.verificationFailed',
-  [ERROR_CODES.rollbackFailed]: 'error.rollbackFailed'
+  [ERROR_CODES.rollbackFailed]: 'error.rollbackFailed',
+  [ERROR_CODES.forbidden]: 'error.forbidden'
 };
 
 function errorText(t: Translator, errorCode?: string, fallback?: string): string {
@@ -295,17 +660,13 @@ function bindSyncedConfig(ctx: any, config: any): void {
   const setup = () => {
     applySnapshot();
     const disposers: Array<() => void> = [];
-    if (isSyncedConfigRef(registryRef) && typeof registryRef.subscribe === 'function') {
-      try {
-        const off = registryRef.subscribe(applySnapshot);
-        if (typeof off === 'function') disposers.push(off);
-      } catch {}
-    }
-    if (isSyncedConfigRef(alwaysShowRef) && typeof alwaysShowRef.subscribe === 'function') {
-      try {
-        const off = alwaysShowRef.subscribe(applySnapshot);
-        if (typeof off === 'function') disposers.push(off);
-      } catch {}
+    for (const ref of [registryRef, alwaysShowRef]) {
+      if (isSyncedConfigRef(ref) && typeof ref.subscribe === 'function') {
+        try {
+          const off = ref.subscribe(applySnapshot);
+          if (typeof off === 'function') disposers.push(off);
+        } catch {}
+      }
     }
     return disposers.length > 0
       ? () => {
@@ -429,14 +790,8 @@ function runBatchCheck(force = false, reconcileOnly = false): void {
     ...(reconcileOnly ? { reconcile: true } : {})
   };
 
-  fetch(CHECK_ALL_PATH, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(reqBody),
-    signal: controller.signal
-  })
-    .then(res => res.json().catch(() => null))
-    .then((payload: CheckAllResult | null) => {
+  postUpdaterRequest<CheckAllResult>(CHECK_ALL_PATH, reqBody, controller.signal)
+    .then(({ payload }) => {
       if (batchCheckAbortController !== controller) return;
       if (!payload || typeof payload !== 'object' || payload.ok === false) return;
       syncUiPrefs({
@@ -496,6 +851,8 @@ function useUpdatableSnapshot(): [string, string][] {
   }, []);
   return entries;
 }
+
+// --- Settings card (native Switch toggles & accessible inputs) ------------------------
 
 function useConfigFormState(form: any): {
   settings: PluginSettings;
@@ -559,8 +916,6 @@ function useConfigFormState(form: any): {
   return { settings, writable: snapshot?.writable !== false, updateField };
 }
 
-// --- Settings card (the only configuration surface) ----------------------------------
-
 const cardStyle: React.CSSProperties = {
   padding: '16px 20px',
   borderRadius: '10px',
@@ -571,11 +926,14 @@ const cardStyle: React.CSSProperties = {
   lineHeight: 1.6,
   boxSizing: 'border-box'
 };
+
 const hintStyle: React.CSSProperties = {
   fontSize: '12px',
   color: 'var(--dsw-alias-label-secondary, #64748b)',
-  marginTop: '3px'
+  marginTop: '3px',
+  maxWidth: '65ch'
 };
+
 const optionStyle = (active: boolean): React.CSSProperties => ({
   display: 'flex',
   alignItems: 'flex-start',
@@ -586,8 +944,9 @@ const optionStyle = (active: boolean): React.CSSProperties => ({
   marginBottom: '8px',
   cursor: 'pointer'
 });
+
 const smallButtonStyle: React.CSSProperties = {
-  padding: '3px 8px',
+  padding: '4px 10px',
   fontSize: '12px',
   borderRadius: '6px',
   border: '1px solid var(--dsw-alias-border-l1, #cbd5e1)',
@@ -596,10 +955,39 @@ const smallButtonStyle: React.CSSProperties = {
   cursor: 'pointer'
 };
 
+const inputLabelStyle: React.CSSProperties = {
+  display: 'block',
+  fontSize: '12px',
+  fontWeight: 500,
+  color: 'var(--dsw-alias-label-primary, #1e293b)',
+  marginBottom: '4px'
+};
+
+const textInputStyle: React.CSSProperties = {
+  width: '100%',
+  height: 32,
+  padding: '0 10px',
+  borderRadius: 6,
+  border: '1px solid var(--dsw-alias-border-l1, #cbd5e1)',
+  background: 'var(--dsw-alias-bg-elevated, #ffffff)',
+  color: 'var(--dsw-alias-label-primary, #1e293b)',
+  fontSize: '13px',
+  boxSizing: 'border-box'
+};
+
+const switchRowStyle: React.CSSProperties = {
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'space-between',
+  gap: 16,
+  paddingTop: 12,
+  marginTop: 12,
+  borderTop: '1px solid var(--dsw-alias-border-l2, #e2e8f0)'
+};
+
 interface RegistrySettingsCardProps {
   form?: any;
-  t: Translator;
-  locale?: LocaleServiceLike;
+  localeBridge: DynamicLocaleBridge;
 }
 
 const BUILTIN_REGISTRIES = [
@@ -607,8 +995,9 @@ const BUILTIN_REGISTRIES = [
   { value: 'npmmirror', url: DOMESTIC_REGISTRY, labelKey: 'settings.npmmirror', hintKey: 'settings.npmmirrorHint' }
 ] as const;
 
-export const RegistrySettingsCard: React.FC<RegistrySettingsCardProps> = ({ form, t, locale }) => {
-  useLocaleRevision(locale);
+export const RegistrySettingsCard: React.FC<RegistrySettingsCardProps> = ({ form, localeBridge }) => {
+  useLocaleRevision(localeBridge);
+  const t = localeBridge.t;
   const { settings, writable, updateField } = useConfigFormState(form);
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState('');
@@ -616,6 +1005,8 @@ export const RegistrySettingsCard: React.FC<RegistrySettingsCardProps> = ({ form
   const [errorKey, setErrorKey] = useState('');
   const [notice, setNotice] = useState<{ key: string; params?: TranslateParams } | null>(null);
   const noticeTimerRef = useRef<number | null>(null);
+  const customNameId = useId();
+  const customUrlId = useId();
 
   useEffect(() => {
     return () => {
@@ -692,7 +1083,11 @@ export const RegistrySettingsCard: React.FC<RegistrySettingsCardProps> = ({ form
     <div style={cardStyle}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
         <span style={{ fontSize: 15, fontWeight: 600 }}>{t('settings.title')}</span>
-        {notice && <span style={{ fontSize: 11, color: '#16a34a' }}>{t(notice.key, notice.params)}</span>}
+        {notice && (
+          <span role="status" style={{ fontSize: 12, color: '#15803d' }}>
+            {t(notice.key, notice.params)}
+          </span>
+        )}
       </div>
       <div style={{ ...hintStyle, marginBottom: 10 }}>{t('settings.intro')}</div>
 
@@ -716,9 +1111,10 @@ export const RegistrySettingsCard: React.FC<RegistrySettingsCardProps> = ({ form
                 disabled={!writable}
                 style={{ marginRight: 10, marginTop: 3 }}
               />
-              <div style={{ flex: 1 }}>
+              <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ fontWeight: 600 }}>
-                  {t(item.labelKey)} <span style={{ fontFamily: 'monospace', fontWeight: 400 }}>{item.url}</span>
+                  {t(item.labelKey)}{' '}
+                  <span style={{ fontFamily: 'monospace', fontWeight: 400, overflowWrap: 'anywhere' }}>{item.url}</span>
                 </div>
                 <div style={hintStyle}>{t(item.hintKey)}</div>
               </div>
@@ -736,6 +1132,7 @@ export const RegistrySettingsCard: React.FC<RegistrySettingsCardProps> = ({ form
                 display: 'flex',
                 alignItems: 'flex-start',
                 flex: 1,
+                minWidth: 0,
                 padding: '10px 12px',
                 cursor: writable ? 'pointer' : 'default'
               }}
@@ -747,10 +1144,10 @@ export const RegistrySettingsCard: React.FC<RegistrySettingsCardProps> = ({ form
                 disabled={!writable}
                 style={{ marginRight: 10, marginTop: 3 }}
               />
-              <div style={{ flex: 1 }}>
+              <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ fontWeight: 600 }}>
                   {item.name || t('settings.customFallbackName')}{' '}
-                  <span style={{ fontFamily: 'monospace', fontWeight: 400 }}>{item.url}</span>
+                  <span style={{ fontFamily: 'monospace', fontWeight: 400, overflowWrap: 'anywhere' }}>{item.url}</span>
                 </div>
                 <div style={hintStyle}>{t('settings.customHint')}</div>
               </div>
@@ -758,7 +1155,14 @@ export const RegistrySettingsCard: React.FC<RegistrySettingsCardProps> = ({ form
             {writable && (
               <button
                 type="button"
-                style={{ ...smallButtonStyle, color: '#dc2626', borderColor: '#fca5a5', alignSelf: 'flex-start', marginTop: 10, marginRight: 12 }}
+                style={{
+                  ...smallButtonStyle,
+                  color: 'var(--dsw-alias-danger, #dc2626)',
+                  borderColor: 'rgba(220, 38, 38, 0.35)',
+                  alignSelf: 'flex-start',
+                  marginTop: 10,
+                  marginRight: 12
+                }}
                 onClick={() => void removeCustom(item.url)}
               >
                 {t('settings.delete')}
@@ -774,41 +1178,84 @@ export const RegistrySettingsCard: React.FC<RegistrySettingsCardProps> = ({ form
         </button>
       )}
       {adding && (
-        <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <input value={name} onChange={event => setName(event.target.value)} placeholder={t('settings.customNamePlaceholder')} style={{ height: 32, padding: '0 10px', borderRadius: 6, border: '1px solid var(--dsw-alias-border-l1, #cbd5e1)' }} />
-          <input value={url} onChange={event => setUrl(event.target.value)} placeholder={t('settings.customUrlPlaceholder')} style={{ height: 32, padding: '0 10px', borderRadius: 6, border: '1px solid var(--dsw-alias-border-l1, #cbd5e1)' }} />
-          {errorKey && <div style={{ color: '#b91c1c', fontSize: 12 }}>{t(errorKey)}</div>}
+        <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div>
+            <label htmlFor={customNameId} style={inputLabelStyle}>
+              {t('settings.customNameLabel')}
+            </label>
+            <input
+              id={customNameId}
+              value={name}
+              onChange={event => setName(event.target.value)}
+              placeholder={t('settings.customNamePlaceholder')}
+              style={textInputStyle}
+            />
+          </div>
+          <div>
+            <label htmlFor={customUrlId} style={inputLabelStyle}>
+              {t('settings.customUrlLabel')}
+            </label>
+            <input
+              id={customUrlId}
+              type="url"
+              value={url}
+              onChange={event => setUrl(event.target.value)}
+              placeholder={t('settings.customUrlPlaceholder')}
+              style={textInputStyle}
+            />
+          </div>
+          {errorKey && (
+            <div role="alert" style={{ color: 'var(--dsw-alias-danger, #b91c1c)', fontSize: 12 }}>
+              {t(errorKey)}
+            </div>
+          )}
           <div style={{ display: 'flex', gap: 8 }}>
-            <button type="button" style={smallButtonStyle} onClick={() => void addCustom()} disabled={!writable}>{t('settings.saveUse')}</button>
-            <button type="button" style={smallButtonStyle} onClick={() => { setAdding(false); setErrorKey(''); }}>{t('settings.cancel')}</button>
+            <SafeButton variant="primary" size="sm" onClick={() => void addCustom()} disabled={!writable}>
+              {t('settings.saveUse')}
+            </SafeButton>
+            <SafeButton
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setAdding(false);
+                setErrorKey('');
+              }}
+            >
+              {t('settings.cancel')}
+            </SafeButton>
           </div>
         </div>
       )}
 
-      <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, marginTop: 14, fontSize: 12, color: 'var(--dsw-alias-label-secondary, #64748b)' }}>
-        <input
-          type="checkbox"
+      <div style={{ ...switchRowStyle, marginTop: 16, paddingTop: 14 }}>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ fontWeight: 500, fontSize: 13, color: 'var(--dsw-alias-label-primary, #1e293b)' }}>
+            {t('settings.fallback')}
+          </div>
+          <div style={hintStyle}>{t('settings.fallbackHint')}</div>
+        </div>
+        <SafeSwitch
           checked={settings.fallbackToOfficial}
           disabled={!writable}
-          onChange={() => void updateField('fallbackToOfficial', !settings.fallbackToOfficial)}
-          style={{ marginTop: 2 }}
+          label={t('settings.fallback')}
+          onChange={next => void updateField('fallbackToOfficial', next)}
         />
-        {t('settings.fallback')}
-      </label>
+      </div>
 
-      <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, marginTop: 12, fontSize: 12, color: 'var(--dsw-alias-label-primary, #1e293b)', cursor: writable ? 'pointer' : 'default' }}>
-        <input
-          type="checkbox"
-          checked={settings.alwaysShowDetailButton}
-          disabled={!writable}
-          onChange={() => void updateField('alwaysShowDetailButton', !settings.alwaysShowDetailButton)}
-          style={{ marginTop: 3 }}
-        />
-        <div>
-          <div style={{ fontWeight: 500 }}>{t('settings.alwaysShowDetail')}</div>
+      <div style={switchRowStyle}>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ fontWeight: 500, fontSize: 13, color: 'var(--dsw-alias-label-primary, #1e293b)' }}>
+            {t('settings.alwaysShowDetail')}
+          </div>
           <div style={hintStyle}>{t('settings.alwaysShowDetailHint')}</div>
         </div>
-      </label>
+        <SafeSwitch
+          checked={settings.alwaysShowDetailButton}
+          disabled={!writable}
+          label={t('settings.alwaysShowDetail')}
+          onChange={next => void updateField('alwaysShowDetailButton', next)}
+        />
+      </div>
     </div>
   );
 };
@@ -821,8 +1268,7 @@ type MessageState =
   | { kind: 'error'; errorCode?: string; fallback?: string; rollbackFailed?: boolean };
 
 interface UpdaterActionButtonProps extends SlotActionProps {
-  t: Translator;
-  locale?: LocaleServiceLike;
+  localeBridge: DynamicLocaleBridge;
 }
 
 function isGithubPackage(pkg: SlotActionProps['subject']['pkg'], checkResult?: CheckUpdateResult | null): boolean {
@@ -831,8 +1277,9 @@ function isGithubPackage(pkg: SlotActionProps['subject']['pkg'], checkResult?: C
   return /github:|github\.com/i.test(source);
 }
 
-export const UpdaterActionButton: React.FC<UpdaterActionButtonProps> = ({ subject, t, locale }) => {
-  useLocaleRevision(locale);
+export const UpdaterActionButton: React.FC<UpdaterActionButtonProps> = ({ subject, localeBridge }) => {
+  useLocaleRevision(localeBridge);
+  const t = localeBridge.t;
   const currentUiPrefs = useUiPrefs();
   const pkg = subject?.pkg;
   const packageName = typeof pkg?.name === 'string' ? pkg.name : '';
@@ -910,15 +1357,13 @@ export const UpdaterActionButton: React.FC<UpdaterActionButtonProps> = ({ subjec
 
     try {
       const reqBody: CheckUpdateParams = { packageName, currentVersion: clientVersion };
-      const response = await fetch(CHECK_PATH, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(reqBody),
-        signal: controller.signal
-      });
-      const payload = (await response.json().catch(() => null)) as CheckUpdateResult | null;
+      const { status: httpStatus, payload } = await postUpdaterRequest<CheckUpdateResult>(
+        CHECK_PATH,
+        reqBody,
+        controller.signal
+      );
       if (token !== tokenRef.current || !mountedRef.current) return null;
-      if (!payload || typeof payload !== 'object') throw new Error(`HTTP ${response.status}`);
+      if (!payload || typeof payload !== 'object') throw new Error(`HTTP ${httpStatus}`);
       if (payload.ok === false) {
         if (payload.errorCode === ERROR_CODES.notInstalled || payload.errorCode === ERROR_CODES.officialPlugin) {
           clearPluginUpdatable(packageName);
@@ -968,7 +1413,6 @@ export const UpdaterActionButton: React.FC<UpdaterActionButtonProps> = ({ subjec
     if (!checkResult?.hasUpdate || status === 'updating') return;
     const targetPkg = packageName;
     const targetVersion = checkResult.latestVersion;
-    const source = checkResult.source;
     const updateToken = ++tokenRef.current;
     setConfirmOpen(false);
     setStatus('updating');
@@ -978,15 +1422,13 @@ export const UpdaterActionButton: React.FC<UpdaterActionButtonProps> = ({ subjec
     updateAbortRef.current = controller;
     const timer = window.setTimeout(() => controller.abort(), UPDATE_TIMEOUT_MS);
     try {
-      const reqBody: DoUpdateParams = { packageName: targetPkg, targetVersion, source };
-      const response = await fetch(UPDATE_PATH, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(reqBody),
-        signal: controller.signal
-      });
-      const payload = (await response.json().catch(() => null)) as DoUpdateResult | null;
-      if (!payload || typeof payload !== 'object') throw new Error(`HTTP ${response.status}`);
+      const reqBody: DoUpdateParams = { packageName: targetPkg, targetVersion };
+      const { status: httpStatus, payload } = await postUpdaterRequest<DoUpdateResult>(
+        UPDATE_PATH,
+        reqBody,
+        controller.signal
+      );
+      if (!payload || typeof payload !== 'object') throw new Error(`HTTP ${httpStatus}`);
       if (payload.ok === false) {
         if (updateToken !== tokenRef.current || !mountedRef.current) return;
         setStatus('error');
@@ -1092,25 +1534,25 @@ export const UpdaterActionButton: React.FC<UpdaterActionButtonProps> = ({ subjec
   return (
     <div style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'flex-start', gap: 4 }}>
       {isGithub ? (
-        <Button
+        <SafeButton
           variant={status === 'has_update' ? 'primary' : 'outline'}
           size="sm"
           onClick={onButtonClick}
           disabled={status === 'checking' || status === 'updating'}
         >
           {buttonLabel}
-        </Button>
+        </SafeButton>
       ) : (
         <>
           {status === 'has_update' && (
-            <Button
+            <SafeButton
               variant="outline"
               size="sm"
               onClick={() => setConfirmOpen(true)}
               title={t('action.fastUpdateTip')}
             >
               {t('action.fastUpdate', { version: latestVersion })}
-            </Button>
+            </SafeButton>
           )}
           {status === 'updating' && (
             <span style={{ fontSize: 12, color: 'var(--dsw-alias-label-secondary, #64748b)' }}>{t('action.updating')}</span>
@@ -1119,9 +1561,9 @@ export const UpdaterActionButton: React.FC<UpdaterActionButtonProps> = ({ subjec
             <span style={{ fontSize: 12, color: '#15803d' }}>{messageText || t('action.success')}</span>
           )}
           {status === 'error' && (
-            <Button variant="outline" size="sm" onClick={() => void fetchCheck()}>
+            <SafeButton variant="outline" size="sm" onClick={() => void fetchCheck()}>
               {t('action.retry')}
-            </Button>
+            </SafeButton>
           )}
         </>
       )}
@@ -1129,7 +1571,7 @@ export const UpdaterActionButton: React.FC<UpdaterActionButtonProps> = ({ subjec
         <div style={{ fontSize: 12, color: status === 'error' ? '#b91c1c' : '#15803d', maxWidth: 360 }}>{messageText}</div>
       )}
 
-      <Modal
+      <SafeModal
         open={confirmOpen}
         onClose={() => setConfirmOpen(false)}
         title={t('confirm.title')}
@@ -1137,12 +1579,12 @@ export const UpdaterActionButton: React.FC<UpdaterActionButtonProps> = ({ subjec
         description={t('confirm.body', { packageName, version: latestVersion })}
         footer={
           <>
-            <Button variant="outline" onClick={() => setConfirmOpen(false)}>
+            <SafeButton variant="outline" onClick={() => setConfirmOpen(false)}>
               {t('confirm.cancel')}
-            </Button>
-            <Button variant="primary" onClick={() => void runUpdate()}>
+            </SafeButton>
+            <SafeButton variant="primary" onClick={() => void runUpdate()}>
               {t('confirm.ok')}
-            </Button>
+            </SafeButton>
           </>
         }
       />
@@ -1150,11 +1592,21 @@ export const UpdaterActionButton: React.FC<UpdaterActionButtonProps> = ({ subjec
   );
 };
 
-// --- Proactive & persistent update reminders (Sidebar count & Installed list badges) -
+// --- Proactive & persistent update reminders (Sidebar count & Installed list badges) --
 
 const SIDEBAR_BADGE_ATTR = 'data-dsh-updater-sidebar-badge';
 const ROW_BADGE_ATTR = 'data-dsh-updater-row-badge';
-const NATIVE_UPDATE_LABELS = new Set(['可更新', 'Update available']);
+// Covers all 8 UI locales shipped in DSH ui-plugin-manager (zh, en, ja, es, fr, de, ru, pt).
+const NATIVE_UPDATE_LABELS = new Set([
+  '可更新',
+  'Update available',
+  'アップデートあり',
+  'Actualización disponible',
+  'Mise à jour disponible',
+  'Update verfügbar',
+  'Доступно обновление',
+  'Atualização disponível'
+]);
 
 function hasNativeUpdateTag(card: HTMLElement, t: Translator): boolean {
   const expectedLocal = t('badge.updateAvailable');
@@ -1311,12 +1763,12 @@ const srOnlyStyle: React.CSSProperties = {
 interface SidebarPluginsTrailingProps {
   wide?: boolean;
   active?: boolean;
-  t: Translator;
-  locale?: LocaleServiceLike;
+  localeBridge: DynamicLocaleBridge;
 }
 
-const SidebarPluginsTrailingBadge: React.FC<SidebarPluginsTrailingProps> = ({ wide = true, t, locale }) => {
-  useLocaleRevision(locale);
+const SidebarPluginsTrailingBadge: React.FC<SidebarPluginsTrailingProps> = ({ wide = true, localeBridge }) => {
+  useLocaleRevision(localeBridge);
+  const t = localeBridge.t;
   const updatableEntries = useUpdatableSnapshot();
   const count = updatableEntries.length;
   if (count <= 0) return null;
@@ -1339,7 +1791,7 @@ const SidebarPluginsTrailingBadge: React.FC<SidebarPluginsTrailingProps> = ({ wi
     >
       <span style={srOnlyStyle}>{tip}</span>
       <span aria-hidden="true" style={{ display: 'inline-flex', alignItems: 'center' }}>
-        <Tag tone="info">{String(count)}</Tag>
+        <SafeTag tone="info">{String(count)}</SafeTag>
       </span>
     </span>
   );
@@ -1347,8 +1799,7 @@ const SidebarPluginsTrailingBadge: React.FC<SidebarPluginsTrailingProps> = ({ wi
 
 interface UpdateRemindersOverlayProps {
   slots: any;
-  t: Translator;
-  locale?: LocaleServiceLike;
+  localeBridge: DynamicLocaleBridge;
 }
 
 interface RowMountTarget {
@@ -1358,8 +1809,9 @@ interface RowMountTarget {
   card: HTMLLIElement;
 }
 
-const UpdateRemindersOverlay: React.FC<UpdateRemindersOverlayProps> = ({ slots, t, locale }) => {
-  useLocaleRevision(locale);
+const UpdateRemindersOverlay: React.FC<UpdateRemindersOverlayProps> = ({ slots, localeBridge }) => {
+  useLocaleRevision(localeBridge);
+  const t = localeBridge.t;
   const updatableEntries = useUpdatableSnapshot();
   const nativeSidebarTrailing = useNativeSidebarTrailingActive();
 
@@ -1436,7 +1888,7 @@ const UpdateRemindersOverlay: React.FC<UpdateRemindersOverlayProps> = ({ slots, 
         }
       }
 
-      // 2. Sync Installed Plugins list row badges at right-arrow position (Image 3)
+      // 2. Sync Installed Plugins list row badges
       const cards = Array.from(document.querySelectorAll<HTMLLIElement>('li[data-plugin-package]'));
       const nextRowTargets: RowMountTarget[] = [];
       for (const card of cards) {
@@ -1449,7 +1901,7 @@ const UpdateRemindersOverlay: React.FC<UpdateRemindersOverlayProps> = ({ slots, 
             : pkgName.replace(/["\\]/g, '\\$&');
         let host = card.querySelector<HTMLElement>(`span[${ROW_BADGE_ATTR}="${escapedPkg}"]`);
 
-        // Avoid duplicate tags if DSH native already displayed its own "可更新" (statusUpdateAvailable) Tag
+        // Avoid duplicate tags if DSH native already displayed its own "Update available" Tag
         if (latestVersion && !hasNativeUpdateTag(card, t)) {
           if (!host) {
             host = mountRowBadgeHost(card, pkgName);
@@ -1595,7 +2047,7 @@ const UpdateRemindersOverlay: React.FC<UpdateRemindersOverlayProps> = ({ slots, 
         count > 0 &&
         createPortal(
           <span title={t('badge.sidebarTip', { count })} style={{ display: 'inline-flex', alignItems: 'center' }}>
-            <Tag tone="info">{String(count)}</Tag>
+            <SafeTag tone="info">{String(count)}</SafeTag>
           </span>,
           sidebarHost
         )}
@@ -1610,7 +2062,7 @@ const UpdateRemindersOverlay: React.FC<UpdateRemindersOverlayProps> = ({ slots, 
             }}
             style={{ display: 'inline-flex', alignItems: 'center' }}
           >
-            <Tag tone="info">{t('badge.updateAvailable')}</Tag>
+            <SafeTag tone="info">{t('badge.updateAvailable')}</SafeTag>
           </span>,
           host,
           packageName
@@ -1620,23 +2072,30 @@ const UpdateRemindersOverlay: React.FC<UpdateRemindersOverlayProps> = ({ slots, 
   );
 };
 
-// --- Client entry ---------------------------------------------------------------------
+// --- Client entry (minimal Cordis inject for survivability across DSH upgrades) -------
 
 export function apply(ctx: any, config?: any) {
-  const locale = getLocaleService(ctx);
-  const t = createTranslator(locale);
-  registerLocaleDictionaries(ctx, locale);
+  const localeBridge = createDynamicLocaleBridge(ctx);
+  if (!getLocaleService(ctx) && typeof ctx?.inject === 'function') {
+    try {
+      ctx.inject(['locale'], (subCtx: any) => {
+        localeBridge.attach(subCtx, getLocaleService(subCtx));
+      });
+    } catch {}
+  }
+
   bindSyncedConfig(ctx, config);
+
+  const slots = ctx.slots ?? ctx.get?.('slots');
+  if (!slots?.inject || !slots?.register) return;
 
   let formInstance: any;
   const getForm = () => {
     if (formInstance) return formInstance;
-    if (ctx.configForms?.get) formInstance = ctx.configForms.get(PLUGIN_NAME);
+    const cf = ctx.configForms ?? ctx.get?.('configForms');
+    if (cf?.get) formInstance = cf.get(PLUGIN_NAME);
     return formInstance;
   };
-
-  const slots = ctx.slots;
-  if (!slots?.inject || !slots?.register) return;
 
   try {
     slots.inject('sidebar.panellist.trailing', () => {
@@ -1648,8 +2107,12 @@ export function apply(ctx: any, config?: any) {
             id: 'plugins',
             priority: 10
           },
-          (props: SidebarPluginsTrailingProps) =>
-            React.createElement(SidebarPluginsTrailingBadge, { ...props, t, locale })
+          (props: Omit<SidebarPluginsTrailingProps, 'localeBridge'>) =>
+            React.createElement(
+              SafeErrorBoundary,
+              { fallback: null },
+              React.createElement(SidebarPluginsTrailingBadge, { ...props, localeBridge })
+            )
         );
       } catch {
         return undefined;
@@ -1675,7 +2138,12 @@ export function apply(ctx: any, config?: any) {
         id: `${PLUGIN_NAME}.reminders-overlay`,
         order: 50
       },
-      (props: any) => React.createElement(UpdateRemindersOverlay, { ...props, slots, t, locale })
+      (props: any) =>
+        React.createElement(
+          SafeErrorBoundary,
+          { fallback: null },
+          React.createElement(UpdateRemindersOverlay, { ...props, slots, localeBridge })
+        )
     )
   );
 
@@ -1686,7 +2154,12 @@ export function apply(ctx: any, config?: any) {
         id: `${PLUGIN_NAME}.action-button`,
         order: -10
       },
-      (props: SlotActionProps) => React.createElement(UpdaterActionButton, { ...props, t, locale })
+      (props: SlotActionProps) =>
+        React.createElement(
+          SafeErrorBoundary,
+          { fallback: null },
+          React.createElement(UpdaterActionButton, { ...props, localeBridge })
+        )
     )
   );
 
@@ -1697,24 +2170,42 @@ export function apply(ctx: any, config?: any) {
           name: 'plugins.bundle.config',
           key: PLUGIN_NAME
         },
-        () => React.createElement(RegistrySettingsCard, { form: form || getForm(), t, locale })
+        () =>
+          React.createElement(
+            SafeErrorBoundary,
+            { fallback: null },
+            React.createElement(RegistrySettingsCard, { form: form || getForm(), localeBridge })
+          )
       )
     );
 
-  if (ctx.configForms?.whileServed) {
-    ctx.effect(
-      () =>
-        ctx.configForms.whileServed([PLUGIN_NAME], () => {
-          const form = ctx.configForms.get(PLUGIN_NAME);
-          formInstance = form;
-          return registerBundleConfig(form);
-        }),
-      'dsh-plugins-update: bundle settings card'
-    );
+  const bindConfigCard = (targetCtx: any, cf: any) => {
+    if (cf?.whileServed) {
+      targetCtx.effect(
+        () =>
+          cf.whileServed([PLUGIN_NAME], () => {
+            const form = cf.get(PLUGIN_NAME);
+            formInstance = form;
+            return registerBundleConfig(form);
+          }),
+        'dsh-plugins-update: bundle settings card'
+      );
+    } else {
+      registerBundleConfig(cf?.get?.(PLUGIN_NAME));
+    }
+  };
+
+  const immediateCf = ctx.configForms ?? ctx.get?.('configForms');
+  if (immediateCf) {
+    bindConfigCard(ctx, immediateCf);
+  } else if (typeof ctx.inject === 'function') {
+    ctx.inject(['configForms'], (subCtx: any) => {
+      bindConfigCard(subCtx, subCtx.configForms ?? subCtx.get?.('configForms'));
+    });
   } else {
     registerBundleConfig();
   }
 }
 
 export const name = PLUGIN_NAME;
-export const inject = ['slots', 'configForms', 'locale'];
+export const inject = ['slots'];

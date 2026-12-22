@@ -11,6 +11,9 @@ export const OFFICIAL_PACKAGE_PREFIX = '@deepseek-ai/';
 /** Locale namespace owned by this plugin's client dictionaries. */
 export const LOCALE_NAMESPACE = PLUGIN_NAME;
 
+/** Custom anti-CSRF header required on all updater HTTP API calls. */
+export const UPDATER_REQUEST_HEADER = 'x-dsh-updater';
+
 /** HTTP paths served by the backend half. */
 export const CHECK_PATH = '/api/dsh-plugins-update/check';
 export const CHECK_ALL_PATH = '/api/dsh-plugins-update/check-all';
@@ -29,6 +32,7 @@ export const ERROR_CODES = {
   timeout: 'timeout',
   verificationFailed: 'verification-failed',
   rollbackFailed: 'rollback-failed',
+  forbidden: 'forbidden',
   unknown: 'unknown'
 } as const;
 
@@ -52,7 +56,6 @@ export interface PluginSettings {
 export interface CheckUpdateParams {
   packageName: string;
   currentVersion?: string;
-  source?: string;
 }
 
 export interface CheckUpdateResult {
@@ -87,7 +90,6 @@ export interface CheckAllResult {
 export interface DoUpdateParams {
   packageName: string;
   targetVersion?: string;
-  source?: string;
 }
 
 export interface DoUpdateResult {
@@ -111,6 +113,7 @@ export interface SlotActionSubject {
     official?: boolean;
     enabled?: boolean;
     source?: string;
+    update?: 'registry' | 'git' | string;
     [key: string]: any;
   };
 }

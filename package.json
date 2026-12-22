@@ -1,6 +1,6 @@
 {
   "name": "dsh-plugins-update",
-  "version": "0.2.6",
+  "version": "0.2.7",
   "description": "A DeepSeek Harness plugin for one-click updating third-party plugins in desktop & web client.",
   "author": "fengzhiyushui",
   "repository": {
@@ -63,8 +63,8 @@
     "updater"
   ],
   "peerDependencies": {
-    "react": "^18.0.0",
-    "react-dom": "^18.0.0"
+    "react": "^18.0.0 || ^19.0.0",
+    "react-dom": "^18.0.0 || ^19.0.0"
   },
   "peerDependenciesMeta": {
     "react": {
@@ -76,8 +76,8 @@
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
-    "@types/react": "^18.3.0",
-    "@types/react-dom": "^18.3.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
     "esbuild": "^0.25.0",
     "typescript": "^5.7.0"
   },
