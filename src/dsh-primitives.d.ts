@@ -6,3 +6,7 @@ declare module '@deepseek-ai/dsh-client-ui-primitives' {
   export const Switch: React.FC<any>;
   export const Tag: React.FC<any>;
 }
+
+declare module '@deepseek-ai/dsh-client-ui-primitives/client' {
+  export * from '@deepseek-ai/dsh-client-ui-primitives';
+}

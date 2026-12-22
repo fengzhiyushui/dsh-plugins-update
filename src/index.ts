@@ -2468,7 +2468,7 @@ export function apply(ctx: any, config?: any) {
     }, 'dsh-plugins-update: routes registration state');
 
     // 1. Check for a newer version of a single package.
-    ctx.effect(
+    scopeCtx.effect(
       () =>
         registerFetch({
           path: CHECK_PATH,
@@ -2548,7 +2548,7 @@ export function apply(ctx: any, config?: any) {
     );
 
     // 1b. Batch check all installed third-party packages on startup (plus conflict state).
-    ctx.effect(
+    scopeCtx.effect(
       () =>
         registerFetch({
           path: CHECK_ALL_PATH,
@@ -2638,7 +2638,7 @@ export function apply(ctx: any, config?: any) {
     );
 
     // 2. Run one synchronous update.
-    ctx.effect(
+    scopeCtx.effect(
       () =>
         registerFetch({
           path: UPDATE_PATH,
@@ -2701,7 +2701,7 @@ export function apply(ctx: any, config?: any) {
     );
 
     // 3. Auto-disable a conflicting third-party plugin reported by frontend runtime sniffer.
-    ctx.effect(
+    scopeCtx.effect(
       () =>
         registerFetch({
           path: REPORT_CONFLICT_PATH,

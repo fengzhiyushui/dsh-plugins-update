@@ -2,6 +2,28 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.8-exp.1] - 2026-12-22 (Experimental)
+
+### Changed
+- Synced `main` `v0.2.7` DSH `0.3.0-rc.4` adaptations into `experimental`: React `^18.0.0 || ^19.0.0` `peerDependencies`, `@types/react@19`, Node.js 24 CI, `@deepseek-ai/dsh-client-ui-primitives/client` subpath probe with package-root fallback, 8-locale native `Update available` tag deduplication, and `scopeCtx.effect` route lifecycle binding.
+
+## [0.2.7] - 2026-12-22
+
+### Added
+- Adapted for DSH `0.2.3-alpha.2` ~ `0.3.0-rc.4` (React 19 client runtime, Node.js 24 baseline, and dynamic `ui-primitives` / `ui-slots` `/client` plugin packages), widening `peerDependencies` to React `^18.0.0 || ^19.0.0` and upgrading `@types/react` / `@types/react-dom` to `^19.0.0`.
+- Merged upgrade-resilience wrappers from `experimental` (`loadDshPrimitives` probing `@deepseek-ai/dsh-client-ui-primitives/client` with package-root fallback, `SafeErrorBoundary`, `SafeButton`, `SafeTag`, `SafeSwitch`, and `SafeModal`) so host UI changes never crash the Plugins page.
+- Upgraded `RegistrySettingsCard` toggles (`fallbackToOfficial`, `alwaysShowDetailButton`) to DSH native `Switch` (`SafeSwitch`) with accessible `<label>` bindings and `role="status"` / `role="alert"` semantics.
+- Expanded `NATIVE_UPDATE_LABELS` deduplication in `src/client.tsx` to cover all 8 UI locales shipped in DSH `0.3.0-rc.4` (`zh`, `en`, `ja`, `es`, `fr`, `de`, `ru`, `pt`).
+
+### Changed
+- Decoupled Cordis service dependencies (`inject = []` on backend with lazy `connection` binding and `ctx.root` lookup; `inject = ['slots']` on client with `DynamicLocaleBridge` and lazy `locale` / `configForms` binding; guarded `Schema` creation) to survive future DSH service lifecycle changes.
+- Updated CI workflow to Node.js 24 and updated compatibility notes in `README.md` and `README_zh.md` through DSH `0.3.0-rc.4`.
+
+### Security
+- Merged security hardening from `experimental`: replaced global `--config.minimum-release-age=0` CLI override with targeted single-package `minimumReleaseAgeExclude` entries (`<pkg>@<version>`) in `pnpm-workspace.yaml` (included in atomic snapshot rollback), preserving 24h release-cooling protection on transitive dependencies.
+- Required the `x-dsh-updater: 1` anti-CSRF header and `application/json` content type on all updater POST routes, and removed untrusted client `body.source` from `/check` and `/update` (origin now resolves strictly from local profile manifests and host bundle metadata).
+- Replaced full `process.env` inheritance in `createChildEnv` with a minimal allowlist of runtime/proxy variables, added `--ignore-scripts` on `pnpm` CLI fallback installs, added atomic file writes (`writeFileAtomicSync`), and added profile/spec and package path containment checks.
+
 ## [0.2.7-exp.2] - 2026-11-26 (Experimental)
 
 ### Added

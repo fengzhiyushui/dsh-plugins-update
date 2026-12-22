@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import type * as DshPrimitives from '@deepseek-ai/dsh-client-ui-primitives';
+import type * as DshPrimitives from '@deepseek-ai/dsh-client-ui-primitives/client';
 import {
   CHECK_ALL_PATH,
   CHECK_PATH,
@@ -50,11 +50,15 @@ interface LoadedPrimitives {
 }
 
 function loadDshPrimitives(): LoadedPrimitives {
+  if (typeof require !== 'function') return {};
+  // Prefer the DSH 0.2.3-alpha.3+ / 0.3.0 "/client" subpath, falling back to package root for older DSH releases.
   try {
-    if (typeof require === 'function') {
-      const mod = require('@deepseek-ai/dsh-client-ui-primitives');
-      if (mod && typeof mod === 'object') return mod as LoadedPrimitives;
-    }
+    const mod = require('@deepseek-ai/dsh-client-ui-primitives/client');
+    if (mod && typeof mod === 'object') return mod as LoadedPrimitives;
+  } catch {}
+  try {
+    const mod = require('@deepseek-ai/dsh-client-ui-primitives');
+    if (mod && typeof mod === 'object') return mod as LoadedPrimitives;
   } catch {}
   return {};
 }
@@ -2036,7 +2040,17 @@ export const UpdaterActionButton: React.FC<UpdaterActionButtonProps> = ({ subjec
 const SIDEBAR_BADGE_ATTR = 'data-dsh-updater-sidebar-badge';
 const ROW_BADGE_ATTR = 'data-dsh-updater-row-badge';
 const ROW_CONFLICT_ATTR = 'data-dsh-updater-row-conflict';
-const NATIVE_UPDATE_LABELS = new Set(['可更新', 'Update available']);
+// Covers all 8 UI locales shipped in DSH ui-plugin-manager (zh, en, ja, es, fr, de, ru, pt).
+const NATIVE_UPDATE_LABELS = new Set([
+  '可更新',
+  'Update available',
+  'アップデートあり',
+  'Actualización disponible',
+  'Mise à jour disponible',
+  'Update verfügbar',
+  'Доступно обновление',
+  'Atualização disponível'
+]);
 
 function hasNativeUpdateTag(card: HTMLElement, t: Translator): boolean {
   const expectedLocal = t('badge.updateAvailable');
