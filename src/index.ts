@@ -281,7 +281,7 @@ interface BundleInfo {
 function detectHostVersion(ctx?: any): string | undefined {
   const envVersion = process.env.DSH_VERSION?.trim();
   if (envVersion) return envVersion;
-  const ctxVersion = ctx?.host?.version || ctx?.app?.version;
+  const ctxVersion = getService(ctx, ['host'])?.version || getService(ctx, ['app'])?.version;
   if (typeof ctxVersion === 'string' && ctxVersion.trim()) return ctxVersion.trim();
 
   try {
@@ -2771,7 +2771,7 @@ export function apply(ctx: any, config?: any) {
     registerRoutes(immediateConn, ctx);
   } else if (typeof ctx.inject === 'function') {
     ctx.inject(['connection'], (connCtx: any) => {
-      registerRoutes(connCtx?.get?.('connection') ?? connCtx?.connection, connCtx);
+      registerRoutes(getService(connCtx, ['connection']), connCtx);
     });
   }
 }

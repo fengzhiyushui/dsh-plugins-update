@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/fengzhiyushui/dsh-plugins-update/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT" /></a>
-  <a href="https://github.com/fengzhiyushui/dsh-plugins-update/releases"><img src="https://img.shields.io/badge/Release-v0.2.7-brightgreen.svg" alt="Release" /></a>
+  <a href="https://github.com/fengzhiyushui/dsh-plugins-update/releases"><img src="https://img.shields.io/badge/Release-v0.2.8-brightgreen.svg" alt="Release" /></a>
   <a href="https://awesome-dsh-plugin.com"><img src="https://awesome-dsh-plugin.com/badge.svg" alt="Awesome DSH Plugin" /></a>
 </p>
 
@@ -21,7 +21,7 @@
 
 ---
 
-> **实验性分支说明（`experimental`）**：当前分支为实验性分支（`v0.2.8-exp.1`），**不进行 npm 包打包，不支持通过 npm 安装**，仅支持通过 GitHub 指定分支安装（`fengzhiyushui/dsh-plugins-update#experimental`）。未经允许请勿合并至主分支；如需稳定正式版，请切换至 [`main` 主分支](https://github.com/fengzhiyushui/dsh-plugins-update/tree/main)。
+> **实验性分支说明（`experimental`）**：当前分支为实验性分支（`v0.2.9-exp.1`），**不进行 npm 包打包，不支持通过 npm 安装**，仅支持通过 GitHub 指定分支安装（`fengzhiyushui/dsh-plugins-update#experimental`）。未经允许请勿合并至主分支；如需稳定正式版，请切换至 [`main` 主分支](https://github.com/fengzhiyushui/dsh-plugins-update/tree/main)。
 
 > **重要提醒**：DSH 自 `0.2.2-rc.1` 起已原生支持插件更新，本插件已与原生机制协同适配（兼容 `0.2.2-rc.1` ~ `0.3.0-rc.4`）。
 

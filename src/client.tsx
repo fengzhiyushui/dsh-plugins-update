@@ -426,15 +426,24 @@ function wrapTranslator(bound: Translator): Translator {
   };
 }
 
+function getClientService<T = any>(ctx: any, serviceName: string): T | undefined {
+  if (typeof ctx?.get === 'function') {
+    try {
+      return ctx.get(serviceName) as T | undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  try {
+    return ctx?.[serviceName] as T | undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function getLocaleService(ctx: any): LocaleServiceLike | undefined {
-  try {
-    if (ctx?.locale && typeof ctx.locale === 'object') return ctx.locale as LocaleServiceLike;
-  } catch {}
-  try {
-    const viaGet = typeof ctx?.get === 'function' ? ctx.get('locale') : undefined;
-    if (viaGet && typeof viaGet === 'object') return viaGet as LocaleServiceLike;
-  } catch {}
-  return undefined;
+  const svc = getClientService<LocaleServiceLike>(ctx, 'locale');
+  return svc && typeof svc === 'object' ? svc : undefined;
 }
 
 function createTranslator(locale: LocaleServiceLike | undefined): Translator {
@@ -675,7 +684,8 @@ function resolveSyncedConfigSource(ctx: any, config: any): Record<string, any> |
     return config as Record<string, any>;
   }
   try {
-    const resolved = ctx?.config?.resolveConfigByPackage?.(PLUGIN_NAME);
+    const configService = getClientService<any>(ctx, 'config');
+    const resolved = configService?.resolveConfigByPackage?.(PLUGIN_NAME);
     if (resolved && typeof resolved === 'object' && isSyncedConfigRef(resolved.registry)) {
       return resolved as Record<string, any>;
     }
@@ -2736,13 +2746,13 @@ export function apply(ctx: any, config?: any) {
 
   bindSyncedConfig(ctx, config);
 
-  const slots = ctx.slots ?? ctx.get?.('slots');
+  const slots = getClientService<any>(ctx, 'slots');
   if (!slots?.inject || !slots?.register) return;
 
   let formInstance: any;
   const getForm = () => {
     if (formInstance) return formInstance;
-    const cf = ctx.configForms ?? ctx.get?.('configForms');
+    const cf = getClientService<any>(ctx, 'configForms');
     if (cf?.get) formInstance = cf.get(PLUGIN_NAME);
     return formInstance;
   };
@@ -2863,12 +2873,12 @@ export function apply(ctx: any, config?: any) {
     }
   };
 
-  const immediateCf = ctx.configForms ?? ctx.get?.('configForms');
+  const immediateCf = getClientService<any>(ctx, 'configForms');
   if (immediateCf) {
     bindConfigCard(ctx, immediateCf);
   } else if (typeof ctx.inject === 'function') {
     ctx.inject(['configForms'], (subCtx: any) => {
-      bindConfigCard(subCtx, subCtx.configForms ?? subCtx.get?.('configForms'));
+      bindConfigCard(subCtx, getClientService<any>(subCtx, 'configForms'));
     });
   } else {
     registerBundleConfig();

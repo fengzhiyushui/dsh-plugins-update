@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.9-exp.1] - 2026-12-22 (Experimental)
+
+### Fixed
+- Synced `main` `v0.2.8` Cordis 4 `getClientService` (`ctx.get(...)`) fix into `experimental` and guarded `ctx.host` / `ctx.app` lookups via `getService` in `detectHostVersion`.
+
+## [0.2.8] - 2026-12-22
+
+### Fixed
+- Fixed `cannot get property "configForms" without inject` (and silent `ctx.config` / `ctx.locale` access errors) on Cordis 4 / DSH `0.3.0` by reading optional services strictly through `ctx.get(...)` via `getClientService` before falling back to lazy `ctx.inject(...)`.
+
 ## [0.2.8-exp.1] - 2026-12-22 (Experimental)
 
 ### Changed

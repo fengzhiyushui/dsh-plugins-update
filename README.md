@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/fengzhiyushui/dsh-plugins-update/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT" /></a>
-  <a href="https://github.com/fengzhiyushui/dsh-plugins-update/releases"><img src="https://img.shields.io/badge/Release-v0.2.7-brightgreen.svg" alt="Release" /></a>
+  <a href="https://github.com/fengzhiyushui/dsh-plugins-update/releases"><img src="https://img.shields.io/badge/Release-v0.2.8-brightgreen.svg" alt="Release" /></a>
   <a href="https://awesome-dsh-plugin.com"><img src="https://awesome-dsh-plugin.com/badge.svg" alt="Awesome DSH Plugin" /></a>
 </p>
 
@@ -21,7 +21,7 @@
 
 ---
 
-> **Experimental Branch Notice (`experimental`)**: This is the experimental branch (`v0.2.8-exp.1`). It is **not packaged or published to npm and cannot be installed via npm**. Install it via GitHub branch spec only (`fengzhiyushui/dsh-plugins-update#experimental`). Do not merge into `main` without explicit approval; for stable releases, switch to the [`main` branch](https://github.com/fengzhiyushui/dsh-plugins-update/tree/main).
+> **Experimental Branch Notice (`experimental`)**: This is the experimental branch (`v0.2.9-exp.1`). It is **not packaged or published to npm and cannot be installed via npm**. Install it via GitHub branch spec only (`fengzhiyushui/dsh-plugins-update#experimental`). Do not merge into `main` without explicit approval; for stable releases, switch to the [`main` branch](https://github.com/fengzhiyushui/dsh-plugins-update/tree/main).
 
 > **Important Notice**: DSH natively supports plugin updates since `0.2.2-rc.1`. This plugin coexists with the native updater (compatible with `0.2.2-rc.1` ~ `0.3.0-rc.4`).
 
