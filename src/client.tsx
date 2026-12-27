@@ -18,6 +18,7 @@ import {
   parseSemver,
   resolveRegistryUrl,
   versionGte,
+  type CheckAllMode,
   type CheckAllParams,
   type CheckAllResult,
   type CheckUpdateParams,
@@ -36,7 +37,7 @@ import { en, zh } from './locales.js';
 declare const require: ((id: string) => any) | undefined;
 
 const CHECK_TIMEOUT_MS = 15_000;
-const BATCH_CHECK_TIMEOUT_MS = 25_000;
+const BATCH_CHECK_TIMEOUT_MS = 60_000;
 const UPDATE_TIMEOUT_MS = 300_000;
 const REPORT_TIMEOUT_MS = 15_000;
 
@@ -99,12 +100,13 @@ class SafeErrorBoundary extends React.Component<SafeErrorBoundaryProps, { hasErr
 const SafeButton: React.FC<any> = ({ variant = 'outline', size = 'md', style, children, disabled, ...rest }) => {
   const isPrimary = variant === 'primary';
   const isDanger = variant === 'danger';
+  const isGhost = variant === 'ghost';
   const isSm = size === 'sm';
   const dangerStyle: React.CSSProperties | undefined = isDanger
     ? {
-        background: 'var(--dsw-alias-danger, #dc2626)',
-        borderColor: 'var(--dsw-alias-danger, #dc2626)',
-        color: '#ffffff'
+        background: 'var(--dsw-alias-state-error-primary, #dc2626)',
+        borderColor: 'var(--dsw-alias-state-error-primary, #dc2626)',
+        color: 'var(--dsw-alias-label-on-color, #ffffff)'
       }
     : undefined;
   const fallback = (
@@ -115,22 +117,30 @@ const SafeButton: React.FC<any> = ({ variant = 'outline', size = 'md', style, ch
         display: 'inline-flex',
         alignItems: 'center',
         justifyContent: 'center',
-        gap: 4,
-        padding: isSm ? '4px 10px' : '6px 14px',
+        gap: 6,
+        height: isSm ? 28 : 36,
+        padding: isSm ? '0 10px' : '0 12px',
         fontSize: isSm ? 12 : 13,
         fontWeight: 500,
-        borderRadius: 6,
+        borderRadius: isSm ? 'var(--dsw-radius-md, 8px)' : 'var(--dsw-radius-lg, 12px)',
         border: isPrimary
-          ? '1px solid var(--dsw-alias-primary, #2563eb)'
+          ? '1px solid var(--dsw-alias-state-business-primary, #2563eb)'
           : isDanger
-            ? '1px solid var(--dsw-alias-danger, #dc2626)'
-            : '1px solid var(--dsw-alias-border-l1, #cbd5e1)',
+            ? '1px solid var(--dsw-alias-state-error-primary, #dc2626)'
+            : isGhost
+              ? '1px solid transparent'
+              : '0.5px solid var(--dsw-alias-border-l4, var(--dsw-alias-border-l1, #cbd5e1))',
         background: isPrimary
-          ? 'var(--dsw-alias-primary, #2563eb)'
+          ? 'var(--dsw-alias-state-business-primary, #2563eb)'
           : isDanger
-            ? 'var(--dsw-alias-danger, #dc2626)'
-            : 'var(--dsw-alias-bg-elevated, #ffffff)',
-        color: isPrimary || isDanger ? '#ffffff' : 'var(--dsw-alias-label-primary, #1e293b)',
+            ? 'var(--dsw-alias-state-error-primary, #dc2626)'
+            : isGhost
+              ? 'transparent'
+              : 'var(--dsw-alias-bg-layer-1, transparent)',
+        color:
+          isPrimary || isDanger
+            ? 'var(--dsw-alias-label-on-color, #ffffff)'
+            : 'var(--dsw-alias-label-primary, #1e293b)',
         opacity: disabled ? 0.5 : 1,
         cursor: disabled ? 'not-allowed' : 'pointer',
         lineHeight: 1.4,
@@ -170,20 +180,20 @@ const SafeTag: React.FC<{
   const palette =
     tone === 'danger'
       ? {
-          bg: 'rgba(220, 38, 38, 0.12)',
-          border: 'rgba(220, 38, 38, 0.32)',
-          color: 'var(--dsw-alias-danger, #dc2626)'
+          bg: 'color-mix(in srgb, var(--dsw-alias-state-error-primary, #dc2626) 12%, transparent)',
+          border: 'color-mix(in srgb, var(--dsw-alias-state-error-primary, #dc2626) 32%, transparent)',
+          color: 'var(--dsw-alias-state-error-primary, #dc2626)'
         }
       : tone === 'success'
         ? {
-            bg: 'rgba(22, 163, 74, 0.12)',
-            border: 'rgba(22, 163, 74, 0.3)',
-            color: '#15803d'
+            bg: 'var(--dsw-alias-state-success-tertiary, rgba(22, 163, 74, 0.12))',
+            border: 'color-mix(in srgb, var(--dsw-alias-state-success-primary, #15803d) 30%, transparent)',
+            color: 'var(--dsw-alias-state-success-primary, #15803d)'
           }
         : {
-            bg: 'rgba(37, 99, 235, 0.1)',
-            border: 'rgba(37, 99, 235, 0.25)',
-            color: 'var(--dsw-alias-primary, #2563eb)'
+            bg: 'var(--dsw-alias-state-business-tertiary, rgba(37, 99, 235, 0.1))',
+            border: 'color-mix(in srgb, var(--dsw-alias-state-business-primary, #2563eb) 28%, transparent)',
+            color: 'var(--dsw-alias-state-business-primary, #2563eb)'
           };
 
   const fallback = (
@@ -305,12 +315,12 @@ const SafeModal: React.FC<any> = ({ open, onClose, title, description, footer, c
         style={{
           width: '100%',
           maxWidth: 440,
-          borderRadius: 12,
+          borderRadius: 'var(--dsw-radius-xl, 12px)',
           padding: 20,
-          background: 'var(--dsw-alias-bg-elevated, #ffffff)',
+          background: 'var(--dsw-alias-bg-overlay, var(--dsw-alias-bg-base, #ffffff))',
           color: 'var(--dsw-alias-label-primary, #1e293b)',
-          border: '1px solid var(--dsw-alias-border-l1, #e2e8f0)',
-          boxShadow: '0 16px 40px rgba(15, 23, 42, 0.18)',
+          border: '0.5px solid var(--dsw-alias-border-l3, var(--dsw-alias-border-l1, #e2e8f0))',
+          boxShadow: '0 16px 40px rgba(15, 23, 42, 0.24)',
           boxSizing: 'border-box'
         }}
       >
@@ -560,6 +570,7 @@ const ERROR_KEY_BY_CODE: Record<string, string> = {
   [ERROR_CODES.rollbackFailed]: 'error.rollbackFailed',
   [ERROR_CODES.freshReleaseBlocked]: 'error.freshReleaseBlocked',
   [ERROR_CODES.unreviewedBlocked]: 'error.unreviewedBlocked',
+  [ERROR_CODES.unsafeRegistry]: 'error.unsafeRegistry',
   [ERROR_CODES.forbidden]: 'error.forbidden'
 };
 
@@ -577,6 +588,7 @@ function isOfficialPackage(pkg: SlotActionProps['subject']['pkg']): boolean {
 const UPDATABLE_STORAGE_KEY = 'dsh-plugins-update:updatable-v1';
 const CONFLICTS_STORAGE_KEY = 'dsh-plugins-update:conflicts-v1';
 const UPDATED_SESSION_KEY = 'dsh-plugins-update:updated-in-session-v1';
+const GITHUB_PACKAGES_STORAGE_KEY = 'dsh-plugins-update:github-v1';
 const UI_PREFS_STORAGE_KEY = 'dsh-plugins-update:ui-prefs-v1';
 
 interface UiPrefs {
@@ -777,6 +789,8 @@ function bindSyncedConfig(ctx: any, config: any): void {
 
 const updatablePlugins = new Map<string, string>();
 const updatedInSession = new Map<string, string>();
+const githubPackages = new Set<string>();
+const updatedAtMap = new Map<string, number>();
 const updatableListeners = new Set<() => void>();
 
 const conflictedPlugins = new Map<string, PluginConflictInfo>();
@@ -785,6 +799,7 @@ const knownThirdPartyPackages = new Set<string>();
 const reportedSessionCrashes = new Set<string>();
 
 let hasRunInitialBatchCheck = false;
+let batchGeneration = 0;
 let batchCheckAbortController: AbortController | null = null;
 
 function loadStorageMap(storage: Storage | undefined, key: string, target: Map<string, string>): void {
@@ -807,6 +822,19 @@ function saveStorageMap(storage: Storage | undefined, key: string, source: Map<s
     const obj: Record<string, string> = {};
     for (const [k, v] of source.entries()) obj[k] = v;
     storage?.setItem(key, JSON.stringify(obj));
+  } catch {}
+}
+
+function loadStorageSet(storage: Storage | undefined, key: string, target: Set<string>): void {
+  try {
+    const raw = storage?.getItem(key);
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      for (const item of parsed) {
+        if (typeof item === 'string' && item.trim()) target.add(item.trim());
+      }
+    }
   } catch {}
 }
 
@@ -837,9 +865,53 @@ function persistConflictsStorage(): void {
   } catch {}
 }
 
+function persistGithubPackages(): void {
+  try {
+    window.localStorage?.setItem(GITHUB_PACKAGES_STORAGE_KEY, JSON.stringify(Array.from(githubPackages)));
+  } catch {}
+}
+
+function syncGithubPackages(list: unknown): void {
+  if (!Array.isArray(list)) return;
+  const next = new Set<string>();
+  for (const item of list) {
+    if (typeof item === 'string' && item.trim() && !isOfficialPackageName(item.trim())) {
+      next.add(item.trim());
+    }
+  }
+  let changed = next.size !== githubPackages.size;
+  if (!changed) {
+    for (const pkg of next) {
+      if (!githubPackages.has(pkg)) {
+        changed = true;
+        break;
+      }
+    }
+  }
+  if (!changed) return;
+  githubPackages.clear();
+  for (const pkg of next) githubPackages.add(pkg);
+  persistGithubPackages();
+  notifyUpdatableChanged();
+}
+
+function markGithubPackage(packageName: string, isGithub: boolean): void {
+  const name = packageName.trim();
+  if (!name || isOfficialPackageName(name)) return;
+  const had = githubPackages.has(name);
+  if (isGithub && !had) {
+    githubPackages.add(name);
+    persistGithubPackages();
+  } else if (!isGithub && had) {
+    githubPackages.delete(name);
+    persistGithubPackages();
+  }
+}
+
 try {
   loadStorageMap(window.localStorage, UPDATABLE_STORAGE_KEY, updatablePlugins);
   loadStorageMap(window.sessionStorage, UPDATED_SESSION_KEY, updatedInSession);
+  loadStorageSet(window.localStorage, GITHUB_PACKAGES_STORAGE_KEY, githubPackages);
   loadConflictsStorage();
 } catch {}
 
@@ -865,12 +937,25 @@ function notifyConflictsChanged(): void {
   }
 }
 
-function markPluginUpdatable(packageName: string, latestVersion: string): void {
+function redactClientError(input: unknown): string {
+  return String(input || 'unknown error')
+    .replace(/\/\/[^/@\s]+:[^/@\s]+@/g, '//***:***@')
+    .replace(/(token|password|secret|authorization)=([^&\s]+)/gi, '$1=***');
+}
+
+function markPluginUpdatable(packageName: string, latestVersion: string, authoritative = false): void {
   const name = packageName.trim();
   const ver = latestVersion.trim().replace(/^[v^~]/, '');
   if (!name || !ver || isOfficialPackageName(name)) return;
-  const alreadyUpdatedTo = updatedInSession.get(name);
-  if (alreadyUpdatedTo && versionGte(alreadyUpdatedTo, ver)) return;
+  if (authoritative) {
+    updatedInSession.delete(name);
+    try {
+      saveStorageMap(window.sessionStorage, UPDATED_SESSION_KEY, updatedInSession);
+    } catch {}
+  } else {
+    const alreadyUpdatedTo = updatedInSession.get(name);
+    if (alreadyUpdatedTo && versionGte(alreadyUpdatedTo, ver)) return;
+  }
   if (updatablePlugins.get(name) === ver) return;
   updatablePlugins.set(name, ver);
   persistUpdatablePlugins();
@@ -884,6 +969,7 @@ function clearPluginUpdatable(packageName: string, updatedToVersion?: string): v
     const cleanVer = updatedToVersion.trim().replace(/^[v^~]/, '');
     if (cleanVer) {
       updatedInSession.set(name, cleanVer);
+      updatedAtMap.set(name, Date.now());
       try {
         saveStorageMap(window.sessionStorage, UPDATED_SESSION_KEY, updatedInSession);
       } catch {}
@@ -949,15 +1035,24 @@ function syncConflictsMap(nextConflicts?: Record<string, PluginConflictInfo>): v
   notifyConflictsChanged();
 }
 
-function runBatchCheck(force = false, reconcileOnly = false): void {
-  if (!force && !reconcileOnly && hasRunInitialBatchCheck) return;
+function resolveBatchMode(forceOrMode: boolean | CheckAllMode, reconcileOnly: boolean): CheckAllMode {
+  if (forceOrMode === 'force' || forceOrMode === true) return 'force';
+  if (forceOrMode === 'reconcile' || reconcileOnly) return 'reconcile';
+  return 'startup';
+}
+
+function runBatchCheck(forceOrMode: boolean | CheckAllMode = false, reconcileOnly = false): void {
+  const mode = resolveBatchMode(forceOrMode, reconcileOnly);
+  if (mode === 'startup' && hasRunInitialBatchCheck) return;
   hasRunInitialBatchCheck = true;
 
   if (batchCheckAbortController) {
-    if (!force && !reconcileOnly) return;
+    if (mode === 'startup') return;
     batchCheckAbortController.abort();
   }
 
+  const generation = ++batchGeneration;
+  const startedAt = Date.now();
   const controller = new AbortController();
   batchCheckAbortController = controller;
   const timer = window.setTimeout(() => controller.abort(), BATCH_CHECK_TIMEOUT_MS);
@@ -969,14 +1064,32 @@ function runBatchCheck(force = false, reconcileOnly = false): void {
 
   const reqBody: CheckAllParams = {
     knownUpdates,
-    force,
-    ...(reconcileOnly ? { reconcile: true } : {})
+    clientRegistry: uiPrefs.registryUrl,
+    mode,
+    force: mode === 'force',
+    ...(mode === 'reconcile' ? { reconcile: true } : {})
   };
 
   postUpdaterRequest<CheckAllResult>(CHECK_ALL_PATH, reqBody, controller.signal)
-    .then(({ payload }) => {
-      if (batchCheckAbortController !== controller) return;
-      if (!payload || typeof payload !== 'object' || payload.ok === false) return;
+    .then(({ status, payload }) => {
+      if (batchCheckAbortController !== controller || generation !== batchGeneration) return;
+      if (!payload || typeof payload !== 'object') {
+        try {
+          console.warn(`[${PLUGIN_NAME}] Batch update check returned invalid response (HTTP ${status})`);
+        } catch {}
+        return;
+      }
+      if (payload.ok === false) {
+        try {
+          console.warn(`[${PLUGIN_NAME}] Batch update check failed (${payload.errorCode || 'unknown'}): ${redactClientError(payload.error)}`);
+        } catch {}
+        return;
+      }
+      if (typeof payload.partialErrors === 'number' && payload.partialErrors > 0) {
+        try {
+          console.warn(`[${PLUGIN_NAME}] ${payload.partialErrors} plugin update check(s) failed due to network errors; valid cached entries were preserved.`);
+        } catch {}
+      }
       syncUiPrefs({
         registryUrl: payload.registry,
         alwaysShowDetailButton: payload.alwaysShowDetailButton,
@@ -984,18 +1097,33 @@ function runBatchCheck(force = false, reconcileOnly = false): void {
         allowUnreviewed: payload.allowUnreviewed
       });
       syncConflictsMap(payload.conflicts ?? {});
+      syncGithubPackages(payload.githubPackages);
 
       if (payload.updatable && typeof payload.updatable === 'object') {
         const nextMap = new Map<string, string>();
+        let sessionUpdated = false;
         for (const [rawName, rawVer] of Object.entries(payload.updatable)) {
           if (typeof rawName !== 'string' || typeof rawVer !== 'string') continue;
           const name = rawName.trim();
           const ver = rawVer.trim().replace(/^[v^~]/, '');
           if (!name || !ver || isOfficialPackageName(name)) continue;
           knownThirdPartyPackages.add(name);
+          // Skip only if an update in this tab completed *after* this batch request started.
+          const updatedAt = updatedAtMap.get(name) ?? 0;
           const alreadyUpdatedTo = updatedInSession.get(name);
-          if (alreadyUpdatedTo && versionGte(alreadyUpdatedTo, ver)) continue;
+          if (updatedAt > startedAt && alreadyUpdatedTo && versionGte(alreadyUpdatedTo, ver)) {
+            continue;
+          }
+          // Backend already verified disk version < ver, so clear any stale same-session suppression (e.g. downgrade).
+          if (updatedInSession.delete(name)) {
+            sessionUpdated = true;
+          }
           nextMap.set(name, ver);
+        }
+        if (sessionUpdated) {
+          try {
+            saveStorageMap(window.sessionStorage, UPDATED_SESSION_KEY, updatedInSession);
+          } catch {}
         }
 
         let changed = nextMap.size !== updatablePlugins.size;
@@ -1018,7 +1146,12 @@ function runBatchCheck(force = false, reconcileOnly = false): void {
         }
       }
     })
-    .catch(() => {})
+    .catch((err: any) => {
+      if (batchCheckAbortController !== controller && err?.name === 'AbortError') return;
+      try {
+        console.warn(`[${PLUGIN_NAME}] Batch update check failed: ${redactClientError(err?.message || err?.name)}`);
+      } catch {}
+    })
     .finally(() => {
       window.clearTimeout(timer);
       if (batchCheckAbortController === controller) {
@@ -1152,11 +1285,18 @@ function useConfigFormState(form: any): {
   }, [form]);
 
   const raw = snapshot?.value;
+  const customRegistries = Array.isArray(raw?.customRegistries)
+    ? raw.customRegistries
+        .filter((item: any) => item && typeof item.url === 'string')
+        .map((item: any) => ({
+          name: typeof item.name === 'string' ? item.name : '',
+          url: item.url,
+          ...(item.allowPublicFallback === true ? { allowPublicFallback: true } : {})
+        }))
+    : DEFAULT_SETTINGS.customRegistries;
   const settings: PluginSettings = {
     registry: typeof raw?.registry === 'string' && raw.registry !== 'auto' ? raw.registry : DEFAULT_SETTINGS.registry,
-    customRegistries: Array.isArray(raw?.customRegistries)
-      ? raw.customRegistries.filter((item: any) => item && typeof item.url === 'string')
-      : DEFAULT_SETTINGS.customRegistries,
+    customRegistries,
     fallbackToOfficial:
       typeof raw?.fallbackToOfficial === 'boolean' ? raw.fallbackToOfficial : DEFAULT_SETTINGS.fallbackToOfficial,
     alwaysShowDetailButton:
@@ -1213,19 +1353,27 @@ function useConfigFormState(form: any): {
   return { settings, writable: snapshot?.writable !== false, updateField };
 }
 
-const cardStyle: React.CSSProperties = {
-  padding: '16px 20px',
-  borderRadius: '10px',
-  background: 'var(--dsw-alias-bg-elevated, #ffffff)',
-  border: '1px solid var(--dsw-alias-border-l1, #e2e8f0)',
+const settingsContainerStyle: React.CSSProperties = {
+  padding: 0,
+  background: 'transparent',
+  border: 'none',
   fontSize: '13px',
   color: 'var(--dsw-alias-label-primary, #1e293b)',
   lineHeight: 1.6,
   boxSizing: 'border-box'
 };
 
+const sectionHeadingStyle: React.CSSProperties = {
+  margin: 0,
+  fontSize: '15px',
+  fontWeight: 600,
+  lineHeight: '22px',
+  color: 'var(--dsw-alias-label-primary, #1e293b)'
+};
+
 const hintStyle: React.CSSProperties = {
   fontSize: '12px',
+  lineHeight: '18px',
   color: 'var(--dsw-alias-label-secondary, #64748b)',
   marginTop: '3px',
   maxWidth: '65ch'
@@ -1233,23 +1381,27 @@ const hintStyle: React.CSSProperties = {
 
 const optionStyle = (active: boolean): React.CSSProperties => ({
   display: 'flex',
-  alignItems: 'flex-start',
-  padding: '10px 12px',
-  borderRadius: '8px',
-  border: active ? '1.5px solid var(--dsw-alias-primary, #2563eb)' : '1px solid var(--dsw-alias-border-l2, #e2e8f0)',
-  background: active ? 'rgba(37, 99, 235, 0.04)' : 'var(--dsw-alias-bg-subtle, #f8fafc)',
+  alignItems: 'center',
+  borderRadius: 'var(--dsw-radius-md, 8px)',
+  border: active
+    ? '1px solid var(--dsw-alias-border-selected, var(--dsw-alias-state-business-primary, #2563eb))'
+    : '0.5px solid var(--dsw-alias-border-l3, var(--dsw-alias-border-l2, #e2e8f0))',
+  background: active
+    ? 'var(--dsw-alias-interactive-bg-hover, rgba(37, 99, 235, 0.05))'
+    : 'var(--dsw-alias-bg-layer-1, transparent)',
   marginBottom: '8px',
-  cursor: 'pointer'
+  transition: 'background-color 140ms ease, border-color 140ms ease'
 });
 
-const smallButtonStyle: React.CSSProperties = {
-  padding: '4px 10px',
-  fontSize: '12px',
-  borderRadius: '6px',
-  border: '1px solid var(--dsw-alias-border-l1, #cbd5e1)',
-  background: 'var(--dsw-alias-bg-elevated, #ffffff)',
-  color: 'var(--dsw-alias-label-primary, #334155)',
-  cursor: 'pointer'
+const addFormPanelStyle: React.CSSProperties = {
+  marginTop: 10,
+  padding: '14px 16px',
+  borderRadius: 'var(--dsw-radius-lg, 10px)',
+  border: '0.5px solid var(--dsw-alias-border-l3, var(--dsw-alias-border-l2, #e2e8f0))',
+  background: 'var(--dsw-alias-bg-layer-1, transparent)',
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 12
 };
 
 const inputLabelStyle: React.CSSProperties = {
@@ -1262,24 +1414,30 @@ const inputLabelStyle: React.CSSProperties = {
 
 const textInputStyle: React.CSSProperties = {
   width: '100%',
-  height: 32,
+  height: 34,
   padding: '0 10px',
-  borderRadius: 6,
-  border: '1px solid var(--dsw-alias-border-l1, #cbd5e1)',
-  background: 'var(--dsw-alias-bg-elevated, #ffffff)',
+  borderRadius: 'var(--dsw-radius-md, 8px)',
+  border: '0.5px solid var(--dsw-alias-border-l4, var(--dsw-alias-border-l1, #cbd5e1))',
+  background: 'var(--dsw-alias-bg-base, transparent)',
   color: 'var(--dsw-alias-label-primary, #1e293b)',
   fontSize: '13px',
   boxSizing: 'border-box'
 };
 
-const switchRowStyle: React.CSSProperties = {
+const settingRowStyle = (isLast: boolean): React.CSSProperties => ({
   display: 'flex',
   alignItems: 'center',
   justifyContent: 'space-between',
-  gap: 16,
-  paddingTop: 12,
-  marginTop: 12,
-  borderTop: '1px solid var(--dsw-alias-border-l2, #e2e8f0)'
+  gap: 20,
+  padding: '14px 0',
+  borderBottom: isLast ? 'none' : '0.5px solid var(--dsw-alias-border-l3, var(--dsw-alias-border-l2, #e2e8f0))'
+});
+
+const settingRowTitleStyle: React.CSSProperties = {
+  fontWeight: 400,
+  fontSize: 14,
+  lineHeight: '22px',
+  color: 'var(--dsw-alias-label-primary, #1e293b)'
 };
 
 interface RegistrySettingsCardProps {
@@ -1299,12 +1457,14 @@ export const RegistrySettingsCard: React.FC<RegistrySettingsCardProps> = ({ form
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState('');
   const [url, setUrl] = useState('');
+  const [allowPublicFallback, setAllowPublicFallback] = useState(false);
   const [errorKey, setErrorKey] = useState('');
   const [notice, setNotice] = useState<{ key: string; params?: TranslateParams } | null>(null);
   const [pendingDangerField, setPendingDangerField] = useState<'allowFreshRelease' | 'allowUnreviewed' | null>(null);
   const noticeTimerRef = useRef<number | null>(null);
   const customNameId = useId();
   const customUrlId = useId();
+  const customFallbackId = useId();
 
   useEffect(() => {
     return () => {
@@ -1353,13 +1513,21 @@ export const RegistrySettingsCard: React.FC<RegistrySettingsCardProps> = ({ form
       setErrorKey('settings.error.duplicate');
       return;
     }
-    const next: CustomRegistry[] = [...settings.customRegistries, { name: name.trim(), url: normalized }];
+    const next: CustomRegistry[] = [
+      ...settings.customRegistries,
+      {
+        name: name.trim(),
+        url: normalized,
+        ...(allowPublicFallback ? { allowPublicFallback: true } : {})
+      }
+    ];
     if (!(await updateField('customRegistries', next)) || !(await updateField('registry', normalized))) {
       setErrorKey('settings.error.saveFailed');
       return;
     }
     setName('');
     setUrl('');
+    setAllowPublicFallback(false);
     setAdding(false);
     showNotice('settings.notice.customAdded');
     runBatchCheck(true);
@@ -1401,239 +1569,278 @@ export const RegistrySettingsCard: React.FC<RegistrySettingsCardProps> = ({ form
   };
 
   return (
-    <div style={cardStyle}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
-        <span style={{ fontSize: 15, fontWeight: 600 }}>{t('settings.title')}</span>
-        {notice && (
-          <span role="status" style={{ fontSize: 12, color: '#15803d' }}>
-            {t(notice.key, notice.params)}
-          </span>
+    <div style={settingsContainerStyle}>
+      <div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 4 }}>
+          <h4 style={sectionHeadingStyle}>{t('settings.title')}</h4>
+          {notice && (
+            <span role="status" style={{ fontSize: 12, color: 'var(--dsw-alias-state-success-primary, #15803d)' }}>
+              {t(notice.key, notice.params)}
+            </span>
+          )}
+        </div>
+        <div style={{ ...hintStyle, marginBottom: 14 }}>{t('settings.intro')}</div>
+
+        {BUILTIN_REGISTRIES.map(item => {
+          const active = isCurrent(item.value);
+          return (
+            <div key={item.value} style={optionStyle(active)}>
+              <label
+                style={{
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  flex: 1,
+                  padding: '10px 12px',
+                  cursor: writable ? 'pointer' : 'default'
+                }}
+              >
+                <input
+                  type="radio"
+                  checked={active}
+                  onChange={() => void select(item.value)}
+                  disabled={!writable}
+                  style={{
+                    marginRight: 10,
+                    marginTop: 3,
+                    accentColor: 'var(--dsw-alias-state-business-primary, #2563eb)'
+                  }}
+                />
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontWeight: 500, fontSize: 13 }}>
+                    {t(item.labelKey)}{' '}
+                    <span
+                      style={{
+                        fontFamily: 'var(--dsw-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace)',
+                        fontWeight: 400,
+                        fontSize: 12,
+                        color: 'var(--dsw-alias-label-secondary, #64748b)',
+                        overflowWrap: 'anywhere'
+                      }}
+                    >
+                      {item.url}
+                    </span>
+                  </div>
+                  <div style={hintStyle}>{t(item.hintKey)}</div>
+                </div>
+              </label>
+            </div>
+          );
+        })}
+
+        {settings.customRegistries.map(item => {
+          const active = isCurrent(item.url);
+          return (
+            <div key={item.url} style={optionStyle(active)}>
+              <label
+                style={{
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  flex: 1,
+                  minWidth: 0,
+                  padding: '10px 12px',
+                  cursor: writable ? 'pointer' : 'default'
+                }}
+              >
+                <input
+                  type="radio"
+                  checked={active}
+                  onChange={() => void select(item.url)}
+                  disabled={!writable}
+                  style={{
+                    marginRight: 10,
+                    marginTop: 3,
+                    accentColor: 'var(--dsw-alias-state-business-primary, #2563eb)'
+                  }}
+                />
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontWeight: 500, fontSize: 13 }}>
+                    {item.name || t('settings.customFallbackName')}{' '}
+                    <span
+                      style={{
+                        fontFamily: 'var(--dsw-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace)',
+                        fontWeight: 400,
+                        fontSize: 12,
+                        color: 'var(--dsw-alias-label-secondary, #64748b)',
+                        overflowWrap: 'anywhere'
+                      }}
+                    >
+                      {item.url}
+                    </span>
+                  </div>
+                  <div style={hintStyle}>
+                    {t('settings.customHint')}
+                    {item.allowPublicFallback === true ? ` · ${t('settings.customFallbackTag')}` : ''}
+                  </div>
+                </div>
+              </label>
+              {writable && (
+                <div style={{ marginRight: 10, flexShrink: 0 }}>
+                  <SafeButton
+                    variant="ghost"
+                    size="sm"
+                    style={{ color: 'var(--dsw-alias-state-error-primary, #dc2626)' }}
+                    onClick={() => void removeCustom(item.url)}
+                  >
+                    {t('settings.delete')}
+                  </SafeButton>
+                </div>
+              )}
+            </div>
+          );
+        })}
+
+        {!adding && (
+          <div style={{ marginTop: 10 }}>
+            <SafeButton variant="outline" size="sm" onClick={() => setAdding(true)} disabled={!writable}>
+              {t('settings.addCustom')}
+            </SafeButton>
+          </div>
+        )}
+        {adding && (
+          <div style={addFormPanelStyle}>
+            <div>
+              <label htmlFor={customNameId} style={inputLabelStyle}>
+                {t('settings.customNameLabel')}
+              </label>
+              <input
+                id={customNameId}
+                value={name}
+                onChange={event => setName(event.target.value)}
+                placeholder={t('settings.customNamePlaceholder')}
+                style={textInputStyle}
+              />
+            </div>
+            <div>
+              <label htmlFor={customUrlId} style={inputLabelStyle}>
+                {t('settings.customUrlLabel')}
+              </label>
+              <input
+                id={customUrlId}
+                type="url"
+                value={url}
+                onChange={event => setUrl(event.target.value)}
+                placeholder={t('settings.customUrlPlaceholder')}
+                style={textInputStyle}
+              />
+            </div>
+            <label
+              htmlFor={customFallbackId}
+              style={{
+                display: 'flex',
+                alignItems: 'flex-start',
+                gap: 8,
+                fontSize: 12,
+                color: 'var(--dsw-alias-label-secondary, #64748b)',
+                cursor: writable ? 'pointer' : 'default'
+              }}
+            >
+              <input
+                id={customFallbackId}
+                type="checkbox"
+                checked={allowPublicFallback}
+                onChange={event => setAllowPublicFallback(event.target.checked)}
+                disabled={!writable}
+                style={{
+                  marginTop: 2,
+                  accentColor: 'var(--dsw-alias-state-business-primary, #2563eb)'
+                }}
+              />
+              <span>
+                <span style={{ display: 'block', color: 'var(--dsw-alias-label-primary, #1e293b)' }}>
+                  {t('settings.customAllowPublicFallback')}
+                </span>
+                <span style={{ display: 'block', marginTop: 2 }}>{t('settings.customAllowPublicFallbackHint')}</span>
+              </span>
+            </label>
+            {errorKey && (
+              <div role="alert" style={{ color: 'var(--dsw-alias-state-error-primary, #b91c1c)', fontSize: 12 }}>
+                {t(errorKey)}
+              </div>
+            )}
+            <div style={{ display: 'flex', gap: 8 }}>
+              <SafeButton variant="primary" size="sm" onClick={() => void addCustom()} disabled={!writable}>
+                {t('settings.saveUse')}
+              </SafeButton>
+              <SafeButton
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setAdding(false);
+                  setAllowPublicFallback(false);
+                  setErrorKey('');
+                }}
+              >
+                {t('settings.cancel')}
+              </SafeButton>
+            </div>
+          </div>
         )}
       </div>
-      <div style={{ ...hintStyle, marginBottom: 10 }}>{t('settings.intro')}</div>
 
-      {BUILTIN_REGISTRIES.map(item => {
-        const active = isCurrent(item.value);
-        return (
-          <div key={item.value} style={{ ...optionStyle(active), padding: 0, alignItems: 'center', cursor: 'default' }}>
-            <label
-              style={{
-                display: 'flex',
-                alignItems: 'flex-start',
-                flex: 1,
-                padding: '10px 12px',
-                cursor: writable ? 'pointer' : 'default'
-              }}
-            >
-              <input
-                type="radio"
-                checked={active}
-                onChange={() => void select(item.value)}
-                disabled={!writable}
-                style={{ marginRight: 10, marginTop: 3 }}
-              />
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontWeight: 600 }}>
-                  {t(item.labelKey)}{' '}
-                  <span style={{ fontFamily: 'monospace', fontWeight: 400, overflowWrap: 'anywhere' }}>{item.url}</span>
-                </div>
-                <div style={hintStyle}>{t(item.hintKey)}</div>
-              </div>
-            </label>
-          </div>
-        );
-      })}
+      <div style={{ marginTop: 28 }}>
+        <h4 style={{ ...sectionHeadingStyle, marginBottom: 4 }}>{t('settings.behaviorTitle')}</h4>
 
-      {settings.customRegistries.map(item => {
-        const active = isCurrent(item.url);
-        return (
-          <div key={item.url} style={{ ...optionStyle(active), padding: 0, alignItems: 'center', cursor: 'default' }}>
-            <label
-              style={{
-                display: 'flex',
-                alignItems: 'flex-start',
-                flex: 1,
-                minWidth: 0,
-                padding: '10px 12px',
-                cursor: writable ? 'pointer' : 'default'
-              }}
-            >
-              <input
-                type="radio"
-                checked={active}
-                onChange={() => void select(item.url)}
-                disabled={!writable}
-                style={{ marginRight: 10, marginTop: 3 }}
-              />
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontWeight: 600 }}>
-                  {item.name || t('settings.customFallbackName')}{' '}
-                  <span style={{ fontFamily: 'monospace', fontWeight: 400, overflowWrap: 'anywhere' }}>{item.url}</span>
-                </div>
-                <div style={hintStyle}>{t('settings.customHint')}</div>
-              </div>
-            </label>
-            {writable && (
-              <button
-                type="button"
-                style={{
-                  ...smallButtonStyle,
-                  color: 'var(--dsw-alias-danger, #dc2626)',
-                  borderColor: 'rgba(220, 38, 38, 0.35)',
-                  alignSelf: 'flex-start',
-                  marginTop: 10,
-                  marginRight: 12
-                }}
-                onClick={() => void removeCustom(item.url)}
-              >
-                {t('settings.delete')}
-              </button>
-            )}
+        <div style={settingRowStyle(false)}>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={settingRowTitleStyle}>{t('settings.fallback')}</div>
+            <div style={hintStyle}>{t('settings.fallbackHint')}</div>
           </div>
-        );
-      })}
+          <SafeSwitch
+            checked={settings.fallbackToOfficial}
+            disabled={!writable}
+            label={t('settings.fallback')}
+            onChange={next => void updateField('fallbackToOfficial', next)}
+          />
+        </div>
 
-      {!adding && (
-        <button type="button" style={smallButtonStyle} onClick={() => setAdding(true)} disabled={!writable}>
-          {t('settings.addCustom')}
-        </button>
-      )}
-      {adding && (
-        <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <div>
-            <label htmlFor={customNameId} style={inputLabelStyle}>
-              {t('settings.customNameLabel')}
-            </label>
-            <input
-              id={customNameId}
-              value={name}
-              onChange={event => setName(event.target.value)}
-              placeholder={t('settings.customNamePlaceholder')}
-              style={textInputStyle}
-            />
+        <div style={settingRowStyle(true)}>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={settingRowTitleStyle}>{t('settings.alwaysShowDetail')}</div>
+            <div style={hintStyle}>{t('settings.alwaysShowDetailHint')}</div>
           </div>
-          <div>
-            <label htmlFor={customUrlId} style={inputLabelStyle}>
-              {t('settings.customUrlLabel')}
-            </label>
-            <input
-              id={customUrlId}
-              type="url"
-              value={url}
-              onChange={event => setUrl(event.target.value)}
-              placeholder={t('settings.customUrlPlaceholder')}
-              style={textInputStyle}
-            />
-          </div>
-          {errorKey && (
-            <div role="alert" style={{ color: 'var(--dsw-alias-danger, #b91c1c)', fontSize: 12 }}>
-              {t(errorKey)}
+          <SafeSwitch
+            checked={settings.alwaysShowDetailButton}
+            disabled={!writable}
+            label={t('settings.alwaysShowDetail')}
+            onChange={next => void updateField('alwaysShowDetailButton', next)}
+          />
+        </div>
+      </div>
+
+      <div style={{ marginTop: 28 }}>
+        <h4 style={{ ...sectionHeadingStyle, marginBottom: 4 }}>{t('settings.securitySectionTitle')}</h4>
+
+        <div style={settingRowStyle(false)}>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+              <span style={settingRowTitleStyle}>{t('settings.allowFreshRelease')}</span>
+              {settings.allowFreshRelease && <SafeTag tone="danger">{t('settings.riskEnabledTag')}</SafeTag>}
             </div>
-          )}
-          <div style={{ display: 'flex', gap: 8 }}>
-            <SafeButton variant="primary" size="sm" onClick={() => void addCustom()} disabled={!writable}>
-              {t('settings.saveUse')}
-            </SafeButton>
-            <SafeButton
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                setAdding(false);
-                setErrorKey('');
-              }}
-            >
-              {t('settings.cancel')}
-            </SafeButton>
+            <div style={hintStyle}>{t('settings.allowFreshReleaseHint')}</div>
           </div>
+          <SafeSwitch
+            checked={settings.allowFreshRelease}
+            disabled={!writable}
+            label={t('settings.allowFreshRelease')}
+            onChange={next => void handleDangerToggle('allowFreshRelease')(next)}
+          />
         </div>
-      )}
 
-      <div style={{ ...switchRowStyle, marginTop: 16, paddingTop: 14 }}>
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ fontWeight: 500, fontSize: 13, color: 'var(--dsw-alias-label-primary, #1e293b)' }}>
-            {t('settings.fallback')}
+        <div style={settingRowStyle(true)}>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+              <span style={settingRowTitleStyle}>{t('settings.allowUnreviewed')}</span>
+              {settings.allowUnreviewed && <SafeTag tone="danger">{t('settings.riskEnabledTag')}</SafeTag>}
+            </div>
+            <div style={hintStyle}>{t('settings.allowUnreviewedHint')}</div>
           </div>
-          <div style={hintStyle}>{t('settings.fallbackHint')}</div>
+          <SafeSwitch
+            checked={settings.allowUnreviewed}
+            disabled={!writable}
+            label={t('settings.allowUnreviewed')}
+            onChange={next => void handleDangerToggle('allowUnreviewed')(next)}
+          />
         </div>
-        <SafeSwitch
-          checked={settings.fallbackToOfficial}
-          disabled={!writable}
-          label={t('settings.fallback')}
-          onChange={next => void updateField('fallbackToOfficial', next)}
-        />
-      </div>
-
-      <div style={switchRowStyle}>
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ fontWeight: 500, fontSize: 13, color: 'var(--dsw-alias-label-primary, #1e293b)' }}>
-            {t('settings.alwaysShowDetail')}
-          </div>
-          <div style={hintStyle}>{t('settings.alwaysShowDetailHint')}</div>
-        </div>
-        <SafeSwitch
-          checked={settings.alwaysShowDetailButton}
-          disabled={!writable}
-          label={t('settings.alwaysShowDetail')}
-          onChange={next => void updateField('alwaysShowDetailButton', next)}
-        />
-      </div>
-
-      <div style={{ marginTop: 16, paddingTop: 14, borderTop: '1px solid var(--dsw-alias-border-l2, #e2e8f0)' }}>
-        <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--dsw-alias-label-primary, #1e293b)' }}>
-          {t('settings.securitySectionTitle')}
-        </div>
-      </div>
-
-      <div style={{ ...switchRowStyle, borderTop: 'none', marginTop: 8, paddingTop: 4 }}>
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              flexWrap: 'wrap',
-              gap: 8,
-              fontWeight: 500,
-              fontSize: 13,
-              color: 'var(--dsw-alias-label-primary, #1e293b)'
-            }}
-          >
-            <span>{t('settings.allowFreshRelease')}</span>
-            {settings.allowFreshRelease && <SafeTag tone="danger">{t('settings.riskEnabledTag')}</SafeTag>}
-          </div>
-          <div style={hintStyle}>{t('settings.allowFreshReleaseHint')}</div>
-        </div>
-        <SafeSwitch
-          checked={settings.allowFreshRelease}
-          disabled={!writable}
-          label={t('settings.allowFreshRelease')}
-          onChange={next => void handleDangerToggle('allowFreshRelease')(next)}
-        />
-      </div>
-
-      <div style={switchRowStyle}>
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              flexWrap: 'wrap',
-              gap: 8,
-              fontWeight: 500,
-              fontSize: 13,
-              color: 'var(--dsw-alias-label-primary, #1e293b)'
-            }}
-          >
-            <span>{t('settings.allowUnreviewed')}</span>
-            {settings.allowUnreviewed && <SafeTag tone="danger">{t('settings.riskEnabledTag')}</SafeTag>}
-          </div>
-          <div style={hintStyle}>{t('settings.allowUnreviewedHint')}</div>
-        </div>
-        <SafeSwitch
-          checked={settings.allowUnreviewed}
-          disabled={!writable}
-          label={t('settings.allowUnreviewed')}
-          onChange={next => void handleDangerToggle('allowUnreviewed')(next)}
-        />
       </div>
 
       <SafeModal
@@ -1726,8 +1933,10 @@ interface UpdaterActionButtonProps extends SlotActionProps {
 
 function isGithubPackage(pkg: SlotActionProps['subject']['pkg'], checkResult?: CheckUpdateResult | null): boolean {
   if (checkResult?.isGithub === true) return true;
+  if (checkResult?.isGithub === false) return false;
   const source = typeof pkg?.source === 'string' ? pkg.source : '';
-  return /github:|github\.com/i.test(source);
+  if (/github:|github\.com/i.test(source)) return true;
+  return typeof pkg?.name === 'string' && githubPackages.has(pkg.name);
 }
 
 export const UpdaterActionButton: React.FC<UpdaterActionButtonProps> = ({ subject, localeBridge }) => {
@@ -1746,6 +1955,7 @@ export const UpdaterActionButton: React.FC<UpdaterActionButtonProps> = ({ subjec
   const tokenRef = useRef(0);
   const checkAbortRef = useRef<AbortController | null>(null);
   const updateAbortRef = useRef<AbortController | null>(null);
+  const catchRetryTimerRef = useRef<number | null>(null);
   const successVersionRef = useRef<string | null>(null);
   const activePackageRef = useRef(packageName);
   activePackageRef.current = packageName;
@@ -1759,6 +1969,10 @@ export const UpdaterActionButton: React.FC<UpdaterActionButtonProps> = ({ subjec
       tokenRef.current += 1;
       checkAbortRef.current?.abort();
       updateAbortRef.current?.abort();
+      if (catchRetryTimerRef.current !== null) {
+        window.clearTimeout(catchRetryTimerRef.current);
+        catchRetryTimerRef.current = null;
+      }
     };
   }, []);
 
@@ -1848,9 +2062,12 @@ export const UpdaterActionButton: React.FC<UpdaterActionButtonProps> = ({ subjec
       } else {
         clearPluginConflict(packageName);
       }
+      if (typeof payload.isGithub === 'boolean') {
+        markGithubPackage(packageName, payload.isGithub);
+      }
       setCheckResult(payload);
       if (payload.hasUpdate && payload.latestVersion) {
-        markPluginUpdatable(packageName, payload.latestVersion);
+        markPluginUpdatable(packageName, payload.latestVersion, true);
         setStatus('has_update');
       } else {
         clearPluginUpdatable(packageName, payload.currentVersion || clientVersion);
@@ -1920,7 +2137,12 @@ export const UpdaterActionButton: React.FC<UpdaterActionButtonProps> = ({ subjec
       });
     } catch {
       if (updateToken !== tokenRef.current || !mountedRef.current) return;
-      await new Promise(resolvePromise => window.setTimeout(resolvePromise, 1500));
+      await new Promise<void>(resolve => {
+        catchRetryTimerRef.current = window.setTimeout(() => {
+          catchRetryTimerRef.current = null;
+          resolve();
+        }, 1500);
+      });
       if (updateToken !== tokenRef.current || !mountedRef.current) return;
       const checked = await fetchCheck();
       if (!mountedRef.current || activePackageRef.current !== targetPkg) return;
@@ -2003,11 +2225,11 @@ export const UpdaterActionButton: React.FC<UpdaterActionButtonProps> = ({ subjec
   const showMessage = Boolean(messageText) && (isGitOrigin || status !== 'success');
 
   return (
-    <div style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'flex-start', gap: 4 }}>
+    <div style={{ display: 'inline-flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
       {isGitOrigin ? (
         <SafeButton
           variant={status === 'has_update' ? 'primary' : 'outline'}
-          size="sm"
+          size="md"
           onClick={onButtonClick}
           disabled={status === 'checking' || status === 'updating'}
         >
@@ -2018,7 +2240,7 @@ export const UpdaterActionButton: React.FC<UpdaterActionButtonProps> = ({ subjec
           {status === 'has_update' && (
             <SafeButton
               variant="outline"
-              size="sm"
+              size="md"
               onClick={() => void runUpdate()}
               title={isFreshRelease ? t('action.fastUpdateTip') : undefined}
             >
@@ -2026,20 +2248,35 @@ export const UpdaterActionButton: React.FC<UpdaterActionButtonProps> = ({ subjec
             </SafeButton>
           )}
           {status === 'updating' && (
-            <span style={{ fontSize: 12, color: 'var(--dsw-alias-label-secondary, #64748b)' }}>{t('action.updating')}</span>
+            <span style={{ fontSize: 13, color: 'var(--dsw-alias-label-secondary, #64748b)' }}>{t('action.updating')}</span>
           )}
           {status === 'success' && (
-            <span style={{ fontSize: 12, color: '#15803d' }}>{messageText || t('action.success')}</span>
+            <span style={{ fontSize: 13, color: 'var(--dsw-alias-state-success-primary, #15803d)' }}>
+              {messageText || t('action.success')}
+            </span>
           )}
           {status === 'error' && (
-            <SafeButton variant="outline" size="sm" onClick={() => void fetchCheck()}>
+            <SafeButton variant="outline" size="md" onClick={() => void fetchCheck()}>
               {t('action.retry')}
             </SafeButton>
           )}
         </>
       )}
       {showMessage && (
-        <div style={{ fontSize: 12, color: status === 'error' ? '#b91c1c' : '#15803d', maxWidth: 360 }}>{messageText}</div>
+        <span
+          role={status === 'error' ? 'alert' : 'status'}
+          style={{
+            fontSize: 12,
+            lineHeight: 1.4,
+            color:
+              status === 'error'
+                ? 'var(--dsw-alias-state-error-primary, #b91c1c)'
+                : 'var(--dsw-alias-state-success-primary, #15803d)',
+            maxWidth: 320
+          }}
+        >
+          {messageText}
+        </span>
       )}
     </div>
   );
@@ -2050,6 +2287,7 @@ export const UpdaterActionButton: React.FC<UpdaterActionButtonProps> = ({ subjec
 const SIDEBAR_BADGE_ATTR = 'data-dsh-updater-sidebar-badge';
 const ROW_BADGE_ATTR = 'data-dsh-updater-row-badge';
 const ROW_CONFLICT_ATTR = 'data-dsh-updater-row-conflict';
+const ROW_ORIG_PAD_ATTR = 'data-dsh-updater-orig-pad';
 // Covers all 8 UI locales shipped in DSH ui-plugin-manager (zh, en, ja, es, fr, de, ru, pt).
 const NATIVE_UPDATE_LABELS = new Set([
   '可更新',
@@ -2083,6 +2321,22 @@ function hasNativeUpdateTag(card: HTMLElement, t: Translator): boolean {
       return true;
     }
   }
+  // DSH 0.4.0+ renders an icon dot <span role="img" aria-label={t('statusUpdateAvailable')} /> instead of text Tag.
+  const icons = card.querySelectorAll<HTMLElement>('[role="img"][aria-label]');
+  for (const el of Array.from(icons)) {
+    if (
+      el.hasAttribute(ROW_BADGE_ATTR) ||
+      el.hasAttribute(ROW_CONFLICT_ATTR) ||
+      el.closest(`[${ROW_BADGE_ATTR}], [${ROW_CONFLICT_ATTR}]`) ||
+      el.querySelector(`[${ROW_BADGE_ATTR}], [${ROW_CONFLICT_ATTR}]`)
+    ) {
+      continue;
+    }
+    const label = el.getAttribute('aria-label')?.trim();
+    if (label && (label === expectedLocal || NATIVE_UPDATE_LABELS.has(label))) {
+      return true;
+    }
+  }
   return false;
 }
 
@@ -2102,22 +2356,75 @@ function hasNativeProblemTag(card: HTMLElement): boolean {
   return false;
 }
 
+function applyRowDotPadding(card: HTMLElement, hasCompactChevron: boolean, dotCount = 1): void {
+  const openBtn = card.querySelector<HTMLElement>('button:not([role="switch"])');
+  if (!openBtn) return;
+  if (!openBtn.hasAttribute(ROW_ORIG_PAD_ATTR)) {
+    openBtn.setAttribute(ROW_ORIG_PAD_ATTR, openBtn.style.paddingInlineEnd || '');
+  }
+  const basePx = hasCompactChevron ? 38 : 20;
+  const desired = `${basePx + (dotCount > 1 ? 12 : 0)}px`;
+  if (openBtn.style.paddingInlineEnd !== desired) {
+    openBtn.style.paddingInlineEnd = desired;
+  }
+}
+
+function restoreRowDotPadding(card: HTMLElement): void {
+  const openBtn = card.querySelector<HTMLElement>(`button[${ROW_ORIG_PAD_ATTR}]`);
+  if (!openBtn) return;
+  const orig = openBtn.getAttribute(ROW_ORIG_PAD_ATTR) || '';
+  openBtn.style.paddingInlineEnd = orig;
+  openBtn.removeAttribute(ROW_ORIG_PAD_ATTR);
+}
+
+function syncModernRowBadgeHost(
+  card: HTMLElement,
+  host: HTMLElement,
+  slotIndex = 0,
+  totalDots = 1
+): void {
+  const switchEl = card.querySelector<HTMLElement>('[role="switch"]');
+  if (switchEl && switchEl.parentElement === card) {
+    host.style.cssText =
+      'display: inline-flex; align-items: center; flex: none; margin-inline-start: 4px; margin-inline-end: 6px; cursor: pointer;';
+    restoreRowDotPadding(card);
+    return;
+  }
+  const hasCompactChevron = Boolean(card.querySelector('button > svg'));
+  const rightOffset = (hasCompactChevron ? 28 : 8) + slotIndex * 12;
+  host.style.cssText = `position: absolute; inset-inline-end: ${rightOffset}px; top: 50%; transform: translateY(-50%); display: inline-flex; align-items: center; pointer-events: auto; cursor: pointer; z-index: 1;`;
+  applyRowDotPadding(card, hasCompactChevron, totalDots);
+}
+
 function mountRowBadgeHost(
-  card: HTMLLIElement,
+  card: HTMLElement,
   pkgName: string,
   attrName: string,
   beforeSibling?: HTMLElement | null
 ): HTMLElement {
   const host = document.createElement('span');
   host.setAttribute(attrName, pkgName);
-  host.style.cssText = 'display: inline-flex; align-items: center; flex: none; cursor: pointer;';
 
+  if (card.tagName !== 'LI') {
+    const switchEl = card.querySelector<HTMLElement>('[role="switch"]');
+    if (beforeSibling && beforeSibling.parentElement === card) {
+      card.insertBefore(host, beforeSibling);
+    } else if (switchEl && switchEl.parentElement === card) {
+      card.insertBefore(host, switchEl);
+    } else {
+      card.appendChild(host);
+    }
+    syncModernRowBadgeHost(card, host);
+    return host;
+  }
+
+  host.style.cssText = 'display: inline-flex; align-items: center; flex: none; cursor: pointer;';
   if (beforeSibling?.parentElement) {
     beforeSibling.parentElement.insertBefore(host, beforeSibling);
     return host;
   }
 
-  // DSH PackageCard renders native status tags inside the titleRow beside cardTitle.
+  // DSH < 0.4 PackageCard renders native status tags (Beta / Update available) inside the titleRow beside cardTitle.
   const titleBtn = card.querySelector<HTMLElement>('button:not([role="switch"])');
   if (titleBtn?.parentElement && titleBtn.parentElement !== card) {
     titleBtn.parentElement.appendChild(host);
@@ -2137,6 +2444,25 @@ function mountRowBadgeHost(
     fallbackEnd.insertBefore(host, fallbackEnd.firstChild);
   }
   return host;
+}
+
+function isRelevantPluginDomMutation(mutation: MutationRecord): boolean {
+  if (isOwnBadgeMutation(mutation)) return false;
+  if (mutation.type === 'attributes') return true;
+  const containerSelector =
+    '[data-plugin-panel], [data-plugin-package], [data-plugin-update], [data-install-phase], [role="dialog"], nav';
+  const targetEl = mutation.target instanceof Element ? mutation.target : null;
+  if (targetEl && targetEl.closest(containerSelector)) {
+    return true;
+  }
+  const nodes = [...Array.from(mutation.addedNodes), ...Array.from(mutation.removedNodes)];
+  for (const node of nodes) {
+    if (!(node instanceof Element)) continue;
+    if (node.matches(containerSelector) || node.querySelector(containerSelector)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function isOwnBadgeMutation(mutation: MutationRecord): boolean {
@@ -2270,8 +2596,8 @@ function renderSidebarBadgeVisual(conflictCount: number, updatableCount: number,
                 width: 6,
                 height: 6,
                 borderRadius: 999,
-                background: 'var(--dsw-alias-primary, #2563eb)',
-                boxShadow: '0 0 0 1.5px var(--dsw-alias-bg-elevated, #ffffff)'
+                background: 'var(--dsw-alias-state-business-primary, #2563eb)',
+                boxShadow: '0 0 0 1.5px var(--dsw-alias-bg-base, #ffffff)'
               }}
             />
           )}
@@ -2310,7 +2636,7 @@ const SidebarPluginsTrailingBadge: React.FC<SidebarPluginsTrailingProps> = ({ wi
               display: 'inline-flex',
               alignItems: 'center',
               pointerEvents: 'none',
-              transform: 'scale(0.75) translate(3px, -3px)',
+              transform: 'scale(0.78) translate(2px, -2px)',
               transformOrigin: 'top right'
             }
       }
@@ -2330,15 +2656,19 @@ interface RowUpdateMountTarget {
   packageName: string;
   latestVersion: string;
   host: HTMLElement;
-  card: HTMLLIElement;
+  card: HTMLElement;
+  isCompactRow: boolean;
 }
 
 interface RowConflictMountTarget {
   packageName: string;
   conflict: PluginConflictInfo;
   host: HTMLElement;
-  card: HTMLLIElement;
+  card: HTMLElement;
+  isCompactRow: boolean;
 }
+
+const NATIVE_SYNC_COOLDOWN_MS = 15_000;
 
 const UpdateRemindersOverlay: React.FC<UpdateRemindersOverlayProps> = ({ slots, localeBridge }) => {
   useLocaleRevision(localeBridge);
@@ -2353,15 +2683,40 @@ const UpdateRemindersOverlay: React.FC<UpdateRemindersOverlayProps> = ({ slots, 
   const [conflictTargets, setConflictTargets] = useState<RowConflictMountTarget[]>([]);
 
   const lastNativeDoneRef = useRef(false);
+  const lastPanelBusyRef = useRef(false);
+  const prevNativeUpdatableRef = useRef<Set<string>>(new Set());
+  const prevVisibleThirdPartyRef = useRef<Set<string>>(new Set());
+  const nativeSyncCooldownRef = useRef<Map<string, number>>(new Map());
+  const deferredCheckTimerRef = useRef<number | null>(null);
+  const pendingCheckModeRef = useRef<CheckAllMode | null>(null);
   const sidebarBtnRef = useRef<HTMLElement | null>(null);
   const lastSidebarCssRef = useRef<string>('');
   const reconciledSwitchOnRef = useRef<Set<string>>(new Set());
 
+  const scheduleDelayedCheck = useCallback((mode: CheckAllMode, delayMs = 150) => {
+    if (mode === 'force' || pendingCheckModeRef.current !== 'force') {
+      pendingCheckModeRef.current = mode;
+    }
+    if (deferredCheckTimerRef.current !== null) return;
+    deferredCheckTimerRef.current = window.setTimeout(() => {
+      deferredCheckTimerRef.current = null;
+      const targetMode = pendingCheckModeRef.current || 'reconcile';
+      pendingCheckModeRef.current = null;
+      runBatchCheck(targetMode);
+    }, delayMs);
+  }, []);
+
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      runBatchCheck(false);
+      runBatchCheck('startup');
     }, 600);
-    return () => window.clearTimeout(timer);
+    return () => {
+      window.clearTimeout(timer);
+      if (deferredCheckTimerRef.current !== null) {
+        window.clearTimeout(deferredCheckTimerRef.current);
+        deferredCheckTimerRef.current = null;
+      }
+    };
   }, []);
 
   // Lightweight runtime error sniffer: auto-disables third-party plugins whose client bundle crashes.
@@ -2466,21 +2821,27 @@ const UpdateRemindersOverlay: React.FC<UpdateRemindersOverlayProps> = ({ slots, 
         }
       }
 
-      // 2. Sync Installed Plugins list row badges (orthogonal red conflict badge + blue update badge)
-      const cards = Array.from(document.querySelectorAll<HTMLLIElement>('li[data-plugin-package]'));
-      for (const card of cards) {
-        const pkg = card.getAttribute('data-plugin-package');
-        if (pkg && pkg !== PLUGIN_NAME && !isOfficialPackageName(pkg)) {
-          knownThirdPartyPackages.add(pkg);
-        }
-      }
-
+      // 2. Sync Installed Plugins list row badges (supports both <li data-plugin-package> and 0.4.0 <div data-plugin-package>)
+      const cards = Array.from(document.querySelectorAll<HTMLElement>('[data-plugin-package]'));
       const nextRowTargets: RowUpdateMountTarget[] = [];
       const nextConflictTargets: RowConflictMountTarget[] = [];
+      const seenVisibleThirdParty = new Set<string>();
+      const currentNativeUpdatable = new Set<string>();
 
       for (const card of cards) {
         const pkgName = card.getAttribute('data-plugin-package') || '';
         if (!pkgName) continue;
+        const isThirdParty = !isOfficialPackageName(pkgName);
+        if (isThirdParty) {
+          seenVisibleThirdParty.add(pkgName);
+          if (pkgName !== PLUGIN_NAME) knownThirdPartyPackages.add(pkgName);
+        }
+
+        const nativeHasUpdate = hasNativeUpdateTag(card, t);
+        if (isThirdParty && nativeHasUpdate) {
+          currentNativeUpdatable.add(pkgName);
+        }
+
         const latestVersion = updatablePlugins.get(pkgName);
         const conflict = conflictedPlugins.get(pkgName);
         const switchAttr = card.querySelector('[role="switch"]')?.getAttribute('aria-checked');
@@ -2489,7 +2850,7 @@ const UpdateRemindersOverlay: React.FC<UpdateRemindersOverlayProps> = ({ slots, 
         if (conflict && isCardSwitchOn) {
           if (!reconciledSwitchOnRef.current.has(pkgName)) {
             reconciledSwitchOnRef.current.add(pkgName);
-            window.setTimeout(() => runBatchCheck(false, true), 600);
+            scheduleDelayedCheck('reconcile', 600);
           }
         } else {
           reconciledSwitchOnRef.current.delete(pkgName);
@@ -2502,8 +2863,10 @@ const UpdateRemindersOverlay: React.FC<UpdateRemindersOverlayProps> = ({ slots, 
         let conflictHost = card.querySelector<HTMLElement>(`span[${ROW_CONFLICT_ATTR}="${escapedPkg}"]`);
         let updateHost = card.querySelector<HTMLElement>(`span[${ROW_BADGE_ATTR}="${escapedPkg}"]`);
 
+        const isCompactRow = card.tagName !== 'LI';
         const showConflict = Boolean(conflict && !isCardSwitchOn && !hasNativeProblemTag(card));
-        const showUpdate = Boolean(latestVersion && !hasNativeUpdateTag(card, t));
+        const showUpdate = Boolean(latestVersion && !nativeHasUpdate);
+        const totalModernDots = (showConflict ? 1 : 0) + (showUpdate ? 1 : 0);
 
         if (showConflict && conflict) {
           const updateParent = updateHost?.parentElement;
@@ -2515,11 +2878,15 @@ const UpdateRemindersOverlay: React.FC<UpdateRemindersOverlayProps> = ({ slots, 
               updateParent.insertBefore(conflictHost, updateHost);
             }
           }
+          if (isCompactRow) {
+            syncModernRowBadgeHost(card, conflictHost, showUpdate ? 1 : 0, totalModernDots);
+          }
           nextConflictTargets.push({
             packageName: pkgName,
             conflict,
             host: conflictHost,
-            card
+            card,
+            isCompactRow
           });
         } else if (conflictHost) {
           conflictHost.remove();
@@ -2529,14 +2896,22 @@ const UpdateRemindersOverlay: React.FC<UpdateRemindersOverlayProps> = ({ slots, 
           if (!updateHost) {
             updateHost = mountRowBadgeHost(card, pkgName, ROW_BADGE_ATTR);
           }
+          if (isCompactRow) {
+            syncModernRowBadgeHost(card, updateHost, 0, totalModernDots);
+          }
           nextRowTargets.push({
             packageName: pkgName,
             latestVersion,
             host: updateHost,
-            card
+            card,
+            isCompactRow
           });
         } else if (updateHost) {
           updateHost.remove();
+        }
+
+        if (isCompactRow && totalModernDots === 0) {
+          restoreRowDotPadding(card);
         }
       }
 
@@ -2547,7 +2922,8 @@ const UpdateRemindersOverlay: React.FC<UpdateRemindersOverlayProps> = ({ slots, 
             (item, i) =>
               item.packageName === nextConflictTargets[i].packageName &&
               sameConflictInfo(item.conflict, nextConflictTargets[i].conflict) &&
-              item.host === nextConflictTargets[i].host
+              item.host === nextConflictTargets[i].host &&
+              item.isCompactRow === nextConflictTargets[i].isCompactRow
           )
         ) {
           return prev;
@@ -2562,7 +2938,8 @@ const UpdateRemindersOverlay: React.FC<UpdateRemindersOverlayProps> = ({ slots, 
             (item, i) =>
               item.packageName === nextRowTargets[i].packageName &&
               item.latestVersion === nextRowTargets[i].latestVersion &&
-              item.host === nextRowTargets[i].host
+              item.host === nextRowTargets[i].host &&
+              item.isCompactRow === nextRowTargets[i].isCompactRow
           )
         ) {
           return prev;
@@ -2570,14 +2947,61 @@ const UpdateRemindersOverlay: React.FC<UpdateRemindersOverlayProps> = ({ slots, 
         return nextRowTargets;
       });
 
-      // 3. Reconcile badge cache when DSH's native UpdateDialog / InstallDialog settles on "done"
+      // 3. Detect official manual refresh completion ([data-plugin-panel][aria-busy] true -> false),
+      //    newly appeared native update markers, or disappeared/uninstalled packages.
+      const panelEl = document.querySelector<HTMLElement>('[data-plugin-panel]');
+      const panelBusy = panelEl?.getAttribute('aria-busy') === 'true';
+      if (lastPanelBusyRef.current && !panelBusy) {
+        scheduleDelayedCheck('force', 150);
+      }
+      lastPanelBusyRef.current = panelBusy;
+
+      const now = Date.now();
+      let needForceFromNativeTag = false;
+      for (const pkgName of currentNativeUpdatable) {
+        if (!updatablePlugins.has(pkgName) && !prevNativeUpdatableRef.current.has(pkgName)) {
+          const lastSynced = nativeSyncCooldownRef.current.get(pkgName) ?? 0;
+          if (now - lastSynced > NATIVE_SYNC_COOLDOWN_MS) {
+            nativeSyncCooldownRef.current.set(pkgName, now);
+            needForceFromNativeTag = true;
+          }
+        }
+      }
+      prevNativeUpdatableRef.current = currentNativeUpdatable;
+      if (needForceFromNativeTag) {
+        scheduleDelayedCheck('force', 150);
+      }
+
+      const searchInput = panelEl?.querySelector<HTMLInputElement>(
+        'input[type="search"], input[role="searchbox"], input[placeholder]'
+      );
+      const isSearching = Boolean(searchInput && searchInput.value.trim().length > 0);
+      const installedTabActive =
+        cards.length > 0 || Boolean(panelEl?.querySelector('[data-plugin-scroll-list]'));
+      if (panelEl && installedTabActive && !panelBusy && !isSearching) {
+        let missingUpdatablePkg = false;
+        for (const prevPkg of prevVisibleThirdPartyRef.current) {
+          if (!seenVisibleThirdParty.has(prevPkg) && (updatablePlugins.has(prevPkg) || conflictedPlugins.has(prevPkg))) {
+            missingUpdatablePkg = true;
+            break;
+          }
+        }
+        prevVisibleThirdPartyRef.current = seenVisibleThirdParty;
+        if (missingUpdatablePkg) {
+          scheduleDelayedCheck('reconcile', 200);
+        }
+      } else if (!panelEl || !installedTabActive) {
+        prevVisibleThirdPartyRef.current = new Set();
+      }
+
+      // 4. Reconcile badge cache when DSH's native UpdateDialog / InstallDialog settles on "done"
       const nativeDone = Boolean(document.querySelector('[data-plugin-update="done"], [data-install-phase="done"]'));
       if (nativeDone && !lastNativeDoneRef.current) {
-        runBatchCheck(false, true);
+        scheduleDelayedCheck('reconcile', 150);
       }
       lastNativeDoneRef.current = nativeDone;
     } catch {}
-  }, [slots, t]);
+  }, [scheduleDelayedCheck, slots, t]);
 
   useEffect(() => {
     syncDomTargets();
@@ -2638,17 +3062,17 @@ const UpdateRemindersOverlay: React.FC<UpdateRemindersOverlayProps> = ({ slots, 
 
     const observer = new MutationObserver(mutations => {
       let hasRelevant = false;
-      let isDialogDoneAttr = false;
+      let isImmediateAttr = false;
       for (const m of mutations) {
-        if (isOwnBadgeMutation(m)) continue;
+        if (!isRelevantPluginDomMutation(m)) continue;
         hasRelevant = true;
         if (m.type === 'attributes') {
-          isDialogDoneAttr = true;
+          isImmediateAttr = true;
           break;
         }
       }
       if (hasRelevant) {
-        scheduleSync(isDialogDoneAttr);
+        scheduleSync(isImmediateAttr);
       }
     });
 
@@ -2656,7 +3080,7 @@ const UpdateRemindersOverlay: React.FC<UpdateRemindersOverlayProps> = ({ slots, 
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ['data-plugin-update', 'data-install-phase', 'aria-checked', 'data-plugin-status']
+      attributeFilter: ['data-plugin-update', 'data-install-phase', 'aria-busy', 'aria-checked', 'data-plugin-status']
     });
 
     const onResize = () => scheduleSync();
@@ -2673,6 +3097,7 @@ const UpdateRemindersOverlay: React.FC<UpdateRemindersOverlayProps> = ({ slots, 
 
   useEffect(() => {
     return () => {
+      document.querySelectorAll<HTMLElement>('[data-plugin-package]').forEach(card => restoreRowDotPadding(card));
       document
         .querySelectorAll(`[${SIDEBAR_BADGE_ATTR}], [${ROW_BADGE_ATTR}], [${ROW_CONFLICT_ATTR}]`)
         .forEach(el => el.remove());
@@ -2694,7 +3119,7 @@ const UpdateRemindersOverlay: React.FC<UpdateRemindersOverlayProps> = ({ slots, 
           </span>,
           sidebarHost
         )}
-      {conflictTargets.map(({ packageName, conflict, host, card }) =>
+      {conflictTargets.map(({ packageName, conflict, host, card, isCompactRow }) =>
         createPortal(
           <span
             title={formatConflictTooltip(t, conflict)}
@@ -2705,16 +3130,32 @@ const UpdateRemindersOverlay: React.FC<UpdateRemindersOverlayProps> = ({ slots, 
             }}
             style={{ display: 'inline-flex', alignItems: 'center' }}
           >
-            <SafeTag tone="danger">{t('badge.conflictDisabled')}</SafeTag>
+            {isCompactRow ? (
+              <>
+                <span style={srOnlyStyle}>{formatConflictTooltip(t, conflict)}</span>
+                <span
+                  aria-hidden="true"
+                  style={{
+                    width: 6,
+                    height: 6,
+                    borderRadius: '50%',
+                    background: 'var(--dsw-alias-state-error-primary, #dc2626)',
+                    display: 'inline-block'
+                  }}
+                />
+              </>
+            ) : (
+              <SafeTag tone="danger">{t('badge.conflictDisabled')}</SafeTag>
+            )}
           </span>,
           host,
           `conflict:${packageName}`
         )
       )}
-      {rowTargets.map(({ packageName, latestVersion, host, card }) =>
+      {rowTargets.map(({ packageName, latestVersion, host, card, isCompactRow }) =>
         createPortal(
           <span
-            title={`v${latestVersion}`}
+            title={isCompactRow ? `${t('badge.updateAvailable')} (v${latestVersion})` : `v${latestVersion}`}
             onClick={event => {
               event.stopPropagation();
               const openBtn = card.querySelector<HTMLElement>('button:not([role="switch"])');
@@ -2722,7 +3163,23 @@ const UpdateRemindersOverlay: React.FC<UpdateRemindersOverlayProps> = ({ slots, 
             }}
             style={{ display: 'inline-flex', alignItems: 'center' }}
           >
-            <SafeTag tone="info">{t('badge.updateAvailable')}</SafeTag>
+            {isCompactRow ? (
+              <>
+                <span style={srOnlyStyle}>{`${t('badge.updateAvailable')} v${latestVersion}`}</span>
+                <span
+                  aria-hidden="true"
+                  style={{
+                    width: 6,
+                    height: 6,
+                    borderRadius: '50%',
+                    background: 'var(--dsw-alias-state-business-primary, #2563eb)',
+                    display: 'inline-block'
+                  }}
+                />
+              </>
+            ) : (
+              <SafeTag tone="info">{t('badge.updateAvailable')}</SafeTag>
+            )}
           </span>,
           host,
           `update:${packageName}`
@@ -2848,12 +3305,14 @@ export function apply(ctx: any, config?: any) {
           name: 'plugins.bundle.config',
           key: PLUGIN_NAME
         },
-        () =>
-          React.createElement(
+        (slotProps?: { view?: 'summary' | 'page' }) => {
+          if (slotProps?.view === 'summary') return null;
+          return React.createElement(
             SafeErrorBoundary,
             { fallback: null },
             React.createElement(RegistrySettingsCard, { form: form || getForm(), localeBridge })
-          )
+          );
+        }
       )
     );
 

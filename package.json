@@ -1,6 +1,6 @@
 {
   "name": "dsh-plugins-update",
-  "version": "0.2.9-exp.1",
+  "version": "0.2.10-exp.1",
   "private": true,
   "description": "A DeepSeek Harness plugin for one-click updating third-party plugins in desktop & web client.",
   "author": "fengzhiyushui",
@@ -39,7 +39,9 @@
   ],
   "scripts": {
     "build": "node build.mjs",
-    "watch": "node build.mjs --watch"
+    "watch": "node build.mjs --watch",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.mjs"
   },
   "dsh": {
     "bundle": {

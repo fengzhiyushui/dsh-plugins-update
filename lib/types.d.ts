@@ -30,6 +30,7 @@ export declare const ERROR_CODES: {
     readonly rollbackFailed: "rollback-failed";
     readonly freshReleaseBlocked: "fresh-release-blocked";
     readonly unreviewedBlocked: "unreviewed-blocked";
+    readonly unsafeRegistry: "unsafe-registry";
     readonly forbidden: "forbidden";
     readonly unknown: "unknown";
 };
@@ -39,6 +40,8 @@ export type RegistryChoice = 'npmjs' | 'npmmirror' | string;
 export interface CustomRegistry {
     name: string;
     url: string;
+    /** Allow automatic fallback to registry.npmjs.org if this registry fails; keep false for private registries. */
+    allowPublicFallback?: boolean;
 }
 export interface PluginSettings {
     registry: RegistryChoice;
@@ -87,8 +90,11 @@ export interface ReportConflictResult {
     error?: string;
     errorCode?: ErrorCode | string;
 }
+export type CheckAllMode = 'startup' | 'reconcile' | 'force';
 export interface CheckAllParams {
     knownUpdates?: Record<string, string>;
+    clientRegistry?: string;
+    mode?: CheckAllMode;
     force?: boolean;
     reconcile?: boolean;
 }
@@ -96,11 +102,13 @@ export interface CheckAllResult {
     ok: boolean;
     updatable: Record<string, string>;
     conflicts?: Record<string, PluginConflictInfo>;
+    githubPackages?: string[];
     hostVersion?: string;
     registry?: string;
     alwaysShowDetailButton?: boolean;
     allowFreshRelease?: boolean;
     allowUnreviewed?: boolean;
+    partialErrors?: number;
     error?: string;
     errorCode?: ErrorCode | string;
 }
@@ -137,10 +145,17 @@ export interface SlotActionProps {
 }
 /** Check whether a package name belongs to the official DSH scope. */
 export declare function isOfficialPackageName(packageName: string | undefined | null): boolean;
-/** Reject loopback, link-local, unique-local, and cloud metadata hostnames to mitigate SSRF. */
-export declare function isDisallowedHost(hostname: string): boolean;
-/** Normalize an HTTPS registry URL without embedded credentials or loopback/metadata hosts. */
+/** Check whether an IP or hostname resolves to loopback, link-local, unique-local, or cloud metadata ranges. */
+export declare function isDisallowedHost(hostname: string | undefined | null, blockPrivateNetworks?: boolean): boolean;
+/** Normalize an HTTPS registry URL without embedded credentials or loopback/link-local/metadata hosts. */
 export declare function normalizeRegistryUrl(url: string | undefined | null): string | null;
+export interface ConfiguredRegistry {
+    kind: 'official' | 'mirror' | 'custom';
+    url: string;
+    valid: boolean;
+}
+/** Resolve a stored registry choice strictly, flagging invalid/unsafe custom URLs instead of silently leaking to official npm. */
+export declare function resolveConfiguredRegistry(registry: string | undefined | null): ConfiguredRegistry;
 /** Resolve a stored registry choice ('npmjs' | 'npmmirror' | custom URL) to a normalized URL. */
 export declare function resolveRegistryUrl(registry: string | undefined | null): string;
 export interface ParsedSemver {

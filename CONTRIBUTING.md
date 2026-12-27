@@ -8,8 +8,8 @@
 
 ### 1. 环境准备
 
-* **Node.js**: >= 20
-* **pnpm**: >= 9
+* **Node.js**: >= 20.3 (CI runs Node.js 24)
+* **pnpm**: >= 9 (CI runs pnpm 11)
 * **DeepSeek Harness 桌面端**: 用于实际运行联调
 
 ### 2. 启动与构建
@@ -44,4 +44,4 @@ dsh plugin --profile desktop add "link:/path/to/dsh-plugins-update"
   * `feat: add batch update support`
   * `fix: handle offline registry timeout gracefully`
   * `docs: update installation instructions in README`
-* 提交 PR 前请确保 `pnpm run build` 能够顺利通过且产物文件正常生成。
+* 提交 PR 前请确保 `pnpm run typecheck`、`pnpm run build` 与 `pnpm test` 全部顺利通过且 `lib/` 产物文件已同步更新。

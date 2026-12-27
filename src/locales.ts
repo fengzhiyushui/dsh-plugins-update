@@ -32,8 +32,9 @@ export const zh = {
   'danger.cancel': '取消',
   'danger.close': '关闭',
 
-  'settings.title': '插件默认更新源配置',
+  'settings.title': '更新源',
   'settings.intro': '第三方插件更新时默认使用的 npm 仓库源。',
+  'settings.behaviorTitle': '更新行为',
   'settings.npmjs': 'npm 官方源',
   'settings.npmjsHint': '版本发布后立即可用，无镜像同步延迟。',
   'settings.npmmirror': '国内源 npmmirror',
@@ -44,12 +45,15 @@ export const zh = {
   'settings.customNamePlaceholder': '例如：公司内部镜像',
   'settings.customUrlLabel': 'HTTPS 仓库地址',
   'settings.customUrlPlaceholder': 'https://mirrors.example.com/npm/',
+  'settings.customAllowPublicFallback': '允许此自定义源失败时回退至 npm 官方源（仅公共镜像建议开启）',
+  'settings.customAllowPublicFallbackHint': '企业内部私有源请保持关闭，以免向公网泄露内部包名或触发依赖混淆。',
+  'settings.customFallbackTag': '已允许官方源回退',
   'settings.addCustom': '+ 添加自定义更新源',
   'settings.saveUse': '保存并使用',
   'settings.cancel': '取消',
   'settings.delete': '删除',
   'settings.fallback': '非官方源安装失败时，自动改用 npm 官方源重试一次',
-  'settings.fallbackHint': '当镜像源或自定义源连接失败、尚未同步新版本时，自动改用 npm 官方源重试一次。',
+  'settings.fallbackHint': '适用于 npmmirror 等公共镜像；自定义源仅在添加时显式勾选允许回退才会尝试官方源。',
   'settings.alwaysShowDetail': '始终在插件详情页显示「极速更新」按钮',
   'settings.alwaysShowDetailHint':
     '关闭时，npm 官方源的常规更新交由 DSH 原生处理；GitHub 插件及镜像/自定义源仍由本插件接管。开启后可在对应安全权限允许时从详情页使用单步直装与策略豁免通道。',
@@ -64,7 +68,7 @@ export const zh = {
   'settings.notice.registryUpdated': '已更新默认更新源',
   'settings.notice.customAdded': '已添加并切换自定义源',
   'settings.notice.customRemoved': '已移除自定义源',
-  'settings.error.invalidUrl': '请输入合法安全的 HTTPS 源地址（不支持本地回环或内嵌凭据）',
+  'settings.error.invalidUrl': '请输入合法的 HTTPS 源地址（禁止内嵌账号密码与本机/云元数据地址）',
   'settings.error.duplicate': '该源地址已存在，无需重复添加',
   'settings.error.saveFailed': '保存自定义源失败',
 
@@ -88,6 +92,7 @@ export const zh = {
   'error.rollbackFailed': '回滚失败，profile 可能处于半更新状态',
   'error.freshReleaseBlocked': '该版本未满 24 小时安全观察期，请先在插件设置中开启对应权限',
   'error.unreviewedBlocked': '该版本或来源未经市场安全审核，请先在插件设置中开启对应权限',
+  'error.unsafeRegistry': '更新源 URL 不符合安全策略（仅支持无凭据 HTTPS 且禁止本机/元数据地址）',
   'error.forbidden': '请求安全校验未通过，请刷新页面后重试',
   'error.unknown': '未知错误'
 } as const;
@@ -124,8 +129,9 @@ export const en: Record<MessageKey, string> = {
   'danger.cancel': 'Cancel',
   'danger.close': 'Close',
 
-  'settings.title': 'Default update registry',
+  'settings.title': 'Update registry',
   'settings.intro': 'The npm registry used by default when updating third-party plugins.',
+  'settings.behaviorTitle': 'Update behavior',
   'settings.npmjs': 'npm official',
   'settings.npmjsHint': 'New releases are available immediately, without mirror sync delay.',
   'settings.npmmirror': 'npmmirror',
@@ -136,13 +142,15 @@ export const en: Record<MessageKey, string> = {
   'settings.customNamePlaceholder': 'e.g. Internal mirror',
   'settings.customUrlLabel': 'HTTPS registry URL',
   'settings.customUrlPlaceholder': 'https://mirrors.example.com/npm/',
+  'settings.customAllowPublicFallback': 'Allow fallback to npm official if this custom registry fails (public mirrors only)',
+  'settings.customAllowPublicFallbackHint': 'Keep this off for private corporate registries to prevent package name leaks or dependency confusion.',
+  'settings.customFallbackTag': 'Official fallback enabled',
   'settings.addCustom': '+ Add custom registry',
   'settings.saveUse': 'Save and use',
   'settings.cancel': 'Cancel',
   'settings.delete': 'Delete',
   'settings.fallback': 'Retry once on the npm official registry when a non-official registry fails',
-  'settings.fallbackHint':
-    'When a mirror or custom registry fails or lags behind, retry once on the npm official registry.',
+  'settings.fallbackHint': 'Applies to public mirrors such as npmmirror; custom registries only fall back if explicitly permitted.',
   'settings.alwaysShowDetail': 'Always show the Fast Update button on plugin detail pages',
   'settings.alwaysShowDetailHint':
     'When off, standard npm official updates yield to DSH native; GitHub plugins and mirror/custom registries remain handled here. Turn on to expose direct single-step updates whenever permitted by your security toggles.',
@@ -157,7 +165,7 @@ export const en: Record<MessageKey, string> = {
   'settings.notice.registryUpdated': 'Default registry updated',
   'settings.notice.customAdded': 'Custom registry added and selected',
   'settings.notice.customRemoved': 'Custom registry removed',
-  'settings.error.invalidUrl': 'Enter a valid HTTPS registry URL (loopback hosts and embedded credentials are not allowed)',
+  'settings.error.invalidUrl': 'Enter a valid HTTPS registry URL (credentials and loopback/metadata hosts are not allowed)',
   'settings.error.duplicate': 'This registry URL is already in the list',
   'settings.error.saveFailed': 'Failed to save the custom registry',
 
@@ -181,6 +189,7 @@ export const en: Record<MessageKey, string> = {
   'error.rollbackFailed': 'Rollback failed; the profile may be partially updated',
   'error.freshReleaseBlocked': 'This release is within the 24h cooling period; enable the setting first',
   'error.unreviewedBlocked': 'This version or source has not passed market review; enable the setting first',
+  'error.unsafeRegistry': 'Custom registry URL rejected by security policy (HTTPS required; credentials and loopback/metadata hosts disallowed)',
   'error.forbidden': 'Request verification failed. Refresh the page and retry.',
   'error.unknown': 'Unknown error'
 };

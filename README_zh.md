@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/fengzhiyushui/dsh-plugins-update/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT" /></a>
-  <a href="https://github.com/fengzhiyushui/dsh-plugins-update/releases"><img src="https://img.shields.io/badge/Release-v0.2.8-brightgreen.svg" alt="Release" /></a>
+  <a href="https://github.com/fengzhiyushui/dsh-plugins-update/releases"><img src="https://img.shields.io/badge/Release-v0.2.9-brightgreen.svg" alt="Release" /></a>
   <a href="https://awesome-dsh-plugin.com"><img src="https://awesome-dsh-plugin.com/badge.svg" alt="Awesome DSH Plugin" /></a>
 </p>
 
@@ -21,9 +21,9 @@
 
 ---
 
-> **实验性分支说明（`experimental`）**：当前分支为实验性分支（`v0.2.9-exp.1`），**不进行 npm 包打包，不支持通过 npm 安装**，仅支持通过 GitHub 指定分支安装（`fengzhiyushui/dsh-plugins-update#experimental`）。未经允许请勿合并至主分支；如需稳定正式版，请切换至 [`main` 主分支](https://github.com/fengzhiyushui/dsh-plugins-update/tree/main)。
+> **实验性分支说明（`experimental`）**：当前分支为实验性分支（`v0.2.10-exp.1`），**不进行 npm 包打包，不支持通过 npm 安装**，仅支持通过 GitHub 指定分支安装（`fengzhiyushui/dsh-plugins-update#experimental`）。未经允许请勿合并至主分支；如需稳定正式版，请切换至 [`main` 主分支](https://github.com/fengzhiyushui/dsh-plugins-update/tree/main)。
 
-> **重要提醒**：DSH 自 `0.2.2-rc.1` 起已原生支持插件更新，本插件已与原生机制协同适配（兼容 `0.2.2-rc.1` ~ `0.3.0-rc.4`）。
+> **重要提醒**：DSH 自 `0.2.2-rc.1` 起已原生支持插件更新，本插件已与原生机制协同适配（兼容 `0.2.2-rc.1` ~ `0.4.0-rc.1`）。
 
 ## 插件介绍
 
@@ -44,6 +44,7 @@
 - **红蓝正交状态分标（实验性）**：红色仅代表「冲突已停用」，蓝色仅代表「有新版本可更新」，侧边栏展开双胶囊、收起红标配蓝点、列表行与详情页独立并排；
 - **自身抗升级解耦加固（实验性）**：最小化前后端 Cordis `inject` 硬依赖与 UI 组件容错加载，降低 DSH 宿主升级导致本插件自身挂起的风险；
 - **GitHub 来源插件全面接管**：补充 DSH 原生对未固定 commit 的分支/标签/简写 GitHub 规格及 `&path:<subdir>` 子路径更新支持的空白；
+- **多源配置与安全回退**：支持 npm 官方源、`npmmirror` 镜像及自定义 HTTPS 私有源（公共镜像默认允许回退官方源，私有源默认隔离并按需授权）；
 - **原生优先与胶囊开关设置**：默认将 npm 官方源详情页更新交由 DSH 原生按钮处理，配置面板全面接入 DSH 原生 `Switch` 胶囊开关与双语本地化；
 - **供应链安全门控与单包豁免**：默认拦截未满 24 小时观察期与未入市场索引的版本/浮动分支；开启对应高危开关（含危险确认弹窗）后仅精准豁免目标插件版本本身，子依赖继续保留 24 小时保护；
 
@@ -65,7 +66,9 @@ dsh plugin --profile desktop add fengzhiyushui/dsh-plugins-update#experimental
 
 ```bash
 pnpm install
+pnpm run typecheck
 pnpm run build
+pnpm test
 ```
 
 ## 许可证

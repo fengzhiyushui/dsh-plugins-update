@@ -11,7 +11,5 @@ interface MarketReviewedVersion {
     gitPath?: string;
 }
 export declare function parseMarketIndexPayload(raw: any): Map<string, MarketReviewedVersion[]>;
-/** Add a scoped single-package exemption (<packageName>@<targetVersion>) without disabling 24h protection for dependencies. */
-export declare function applyMinimumReleaseAgeExemptionYaml(existingContent: string | null, packageName: string, targetVersion: string): string;
 export declare function apply(ctx: any, config?: any): void;
 export {};

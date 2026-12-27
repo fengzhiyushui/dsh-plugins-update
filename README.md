@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/fengzhiyushui/dsh-plugins-update/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT" /></a>
-  <a href="https://github.com/fengzhiyushui/dsh-plugins-update/releases"><img src="https://img.shields.io/badge/Release-v0.2.8-brightgreen.svg" alt="Release" /></a>
+  <a href="https://github.com/fengzhiyushui/dsh-plugins-update/releases"><img src="https://img.shields.io/badge/Release-v0.2.9-brightgreen.svg" alt="Release" /></a>
   <a href="https://awesome-dsh-plugin.com"><img src="https://awesome-dsh-plugin.com/badge.svg" alt="Awesome DSH Plugin" /></a>
 </p>
 
@@ -21,9 +21,9 @@
 
 ---
 
-> **Experimental Branch Notice (`experimental`)**: This is the experimental branch (`v0.2.9-exp.1`). It is **not packaged or published to npm and cannot be installed via npm**. Install it via GitHub branch spec only (`fengzhiyushui/dsh-plugins-update#experimental`). Do not merge into `main` without explicit approval; for stable releases, switch to the [`main` branch](https://github.com/fengzhiyushui/dsh-plugins-update/tree/main).
+> **Experimental Branch Notice (`experimental`)**: This is the experimental branch (`v0.2.10-exp.1`). It is **not packaged or published to npm and cannot be installed via npm**. Install it via GitHub branch spec only (`fengzhiyushui/dsh-plugins-update#experimental`). Do not merge into `main` without explicit approval; for stable releases, switch to the [`main` branch](https://github.com/fengzhiyushui/dsh-plugins-update/tree/main).
 
-> **Important Notice**: DSH natively supports plugin updates since `0.2.2-rc.1`. This plugin coexists with the native updater (compatible with `0.2.2-rc.1` ~ `0.3.0-rc.4`).
+> **Important Notice**: DSH natively supports plugin updates since `0.2.2-rc.1`. This plugin coexists seamlessly with the native updater (compatible with `0.2.2-rc.1` ~ `0.4.0-rc.1`).
 
 ## Introduction
 
@@ -44,6 +44,7 @@
 - **Orthogonal Red & Blue Indicators (Experimental)**: Red badges denote conflict-disabled plugins and blue badges denote available updates—rendered side-by-side in expanded sidebars and plugin rows, with a compact red badge + blue dot in collapsed sidebars and native `plugins.detail.badge` support on detail pages;
 - **Upgrade-Resilient Decoupling (Experimental)**: Minimizes hard Cordis `inject` dependencies and guards UI primitive loading so `dsh-plugins-update` itself stays resilient across DSH updates;
 - **Enhanced GitHub Plugin Updates**: Races global CDN and GitHub raw endpoints on `package.json` for one-click upgrades while preserving `#ref` and `&path:<subdir>`;
+- **Multi-Registry & Opt-In Fallback**: Supports npm official, `npmmirror`, and custom HTTPS registries with opt-in fallback retry to npm official;
 - **Native `Switch` Settings & Bilingual UI**: Uses DSH's native `Switch`, `Tag`, `Button`, and `Modal` primitives with synchronized English and Simplified Chinese localization;
 - **Security Gates & Scoped Release-Age Exemption**: Blocks <24h and unreviewed versions/floating branches by default; when explicitly enabled via danger-confirmed toggles, exempts only `<pkg>@<version>` in `pnpm-workspace.yaml` instead of disabling protection across transitive dependencies.
 
@@ -65,7 +66,9 @@ dsh plugin --profile desktop add fengzhiyushui/dsh-plugins-update#experimental
 
 ```bash
 pnpm install
+pnpm run typecheck
 pnpm run build
+pnpm test
 ```
 
 ## License
