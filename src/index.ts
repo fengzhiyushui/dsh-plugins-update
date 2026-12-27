@@ -1064,7 +1064,10 @@ export function apply(ctx: any, config?: any) {
   const runningProfiles = new Set<string>();
   let cacheEpoch = 0;
   const probeCache = new Map<string, Map<string, ProbeCacheEntry>>();
-  const inFlightByKey = new Map<string, Promise<{ updatable: Record<string, string>; partialErrors: number }>>();
+  const inFlightByKey = new Map<
+    string,
+    Promise<{ updatable: Record<string, string>; githubPackages: string[]; partialErrors: number }>
+  >();
 
   const invalidateAllCaches = () => {
     cacheEpoch += 1;
@@ -1195,7 +1198,11 @@ export function apply(ctx: any, config?: any) {
               const cacheKey = `${activeProfile.dir}\0${registryTarget.url}`;
               const flightKey = `${cacheKey}\0${mode}`;
 
-              const runBatch = async (): Promise<{ updatable: Record<string, string>; partialErrors: number }> => {
+              const runBatch = async (): Promise<{
+                updatable: Record<string, string>;
+                githubPackages: string[];
+                partialErrors: number;
+              }> => {
                 const batchEpoch = cacheEpoch;
                 const installed = await listInstalledThirdPartyPackages(ctx);
                 const now = Date.now();
@@ -1207,11 +1214,15 @@ export function apply(ctx: any, config?: any) {
 
                 const clientRegistryMatches = !clientRegistry || clientRegistry === registryTarget.url;
                 const updatable: Record<string, string> = {};
+                const githubPackages: string[] = [];
                 const toProbe: InstalledThirdPartyPackage[] = [];
                 const fallbackKnownByPkg = new Map<string, string>();
                 let partialErrors = 0;
 
                 for (const item of installed) {
+                  if (resolvePackageOrigin(item.dir, item.packageName, item.source).isGithub) {
+                    githubPackages.push(item.packageName);
+                  }
                   const cachedProbe = profileProbeMap.get(item.packageName);
                   const cachedProbeValid =
                     cachedProbe !== undefined &&
@@ -1281,7 +1292,7 @@ export function apply(ctx: any, config?: any) {
                 });
 
                 await Promise.all(workers);
-                return { updatable, partialErrors };
+                return { updatable, githubPackages, partialErrors };
               };
 
               let task = mode === 'startup' ? inFlightByKey.get(flightKey) : undefined;
@@ -1295,10 +1306,11 @@ export function apply(ctx: any, config?: any) {
                 inFlightByKey.set(flightKey, created);
               }
 
-              const { updatable, partialErrors } = await task;
+              const { updatable, githubPackages, partialErrors } = await task;
               const result: CheckAllResult = {
                 ok: true,
                 updatable,
+                githubPackages,
                 registry: safeRegistryUrl(registryTarget.url),
                 alwaysShowDetailButton: settings.alwaysShowDetailButton,
                 ...(partialErrors > 0 ? { partialErrors } : {})

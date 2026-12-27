@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 ## [0.2.9] - 2026-12-27
 
 ### Added
-- Adapted installed list row badges and native update detection (`[data-plugin-package]`, `[role="img"][aria-label]`) for DSH `0.4.0-alpha.1` / `0.4.0-rc.1` two-column `MyPluginsWorkspace` layouts alongside `< 0.4` `PackageCard` rows.
+- Adapted installed list row badges, safe right padding on `div[data-plugin-package]` rows, borderless native-aligned settings sections, `size="md"` Hero detail buttons, DSH `0.4.0` theme tokens (fixing Dark Mode token fallbacks), GitHub first-frame recognition (`githubPackages`), and native update detection (`[data-plugin-package]`, `[role="img"][aria-label]`) for DSH `0.4.0-alpha.1` / `0.4.0-rc.1` alongside `< 0.4` layouts.
 - Added automated unit, SSRF/rollback/YAML policy, client DOM/slot, and strict Cordis 4 Proxy integration tests (`pnpm test` and `pnpm run typecheck`, integrated into CI).
 
 ### Fixed

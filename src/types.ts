@@ -88,6 +88,7 @@ export interface CheckAllParams {
 export interface CheckAllResult {
   ok: boolean;
   updatable: Record<string, string>;
+  githubPackages?: string[];
   registry?: string;
   alwaysShowDetailButton?: boolean;
   partialErrors?: number;

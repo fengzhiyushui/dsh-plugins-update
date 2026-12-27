@@ -123,7 +123,8 @@ test('Cordis 4 strict proxy: routes work without ctx.root access & custom profil
     makeTempProfile(root, 'desktop', { 'other-profile-plugin': { version: '1.0.0' } });
     const activeDir = makeTempProfile(root, 'work-profile-isolated', {
       'dsh-context': { version: '0.99.0' },
-      'second-plugin': { version: '1.0.0' }
+      'second-plugin': { version: '1.0.0' },
+      'gh-plugin': { version: '0.5.0', spec: 'github:owner/gh-plugin#main' }
     });
 
     globalThis.fetch = async url => {
@@ -134,6 +135,9 @@ test('Cordis 4 strict proxy: routes work without ctx.root access & custom profil
       if (target.endsWith('/second-plugin')) {
         return new Response(JSON.stringify({ 'dist-tags': { latest: '1.2.0' } }), { status: 200 });
       }
+      if (target.includes('/owner/gh-plugin@main/package.json')) {
+        return new Response(JSON.stringify({ name: 'gh-plugin', version: '0.6.0' }), { status: 200 });
+      }
       throw new Error(`Unexpected fetch URL: ${target}`);
     };
 
@@ -141,12 +145,13 @@ test('Cordis 4 strict proxy: routes work without ctx.root access & custom profil
       profileContext: { name: 'work', dir: activeDir },
       bundles: [
         { name: 'dsh-context', installed: true, official: false, availability: 'profile', source: '^0.99.0' },
-        { name: 'second-plugin', installed: true, official: false, availability: 'profile', source: '^1.0.0' }
+        { name: 'second-plugin', installed: true, official: false, availability: 'profile', source: '^1.0.0' },
+        { name: 'gh-plugin', installed: true, official: false, availability: 'profile', source: 'github:owner/gh-plugin#main' }
       ]
     });
 
     try {
-      // 1. Batch check detects multiple updates & ignores other-profile-plugin
+      // 1. Batch check detects multiple updates, reports githubPackages, & ignores other-profile-plugin
       const batchRes = await host.post(CHECK_ALL_PATH, {
         knownUpdates: { 'dsh-context': '0.99.1', 'other-profile-plugin': '9.9.9' },
         mode: 'startup'
@@ -154,13 +159,18 @@ test('Cordis 4 strict proxy: routes work without ctx.root access & custom profil
       assert.equal(batchRes.json.ok, true);
       assert.deepEqual(batchRes.json.updatable, {
         'dsh-context': '0.100.0',
-        'second-plugin': '1.2.0'
+        'second-plugin': '1.2.0',
+        'gh-plugin': '0.6.0'
       });
+      assert.deepEqual(batchRes.json.githubPackages, ['gh-plugin']);
 
       // 2. Reconcile must bypass stale knownUpdates and discover bumped 0.101.0 (Scenario #7 & review IV-2)
       globalThis.fetch = async url => {
         if (String(url).endsWith('/dsh-context')) {
           return new Response(JSON.stringify({ 'dist-tags': { latest: '0.101.0' } }), { status: 200 });
+        }
+        if (String(url).includes('/owner/gh-plugin@main/package.json')) {
+          return new Response(JSON.stringify({ name: 'gh-plugin', version: '0.6.0' }), { status: 200 });
         }
         return new Response(JSON.stringify({ 'dist-tags': { latest: '1.2.0' } }), { status: 200 });
       };
@@ -173,11 +183,14 @@ test('Cordis 4 strict proxy: routes work without ctx.root access & custom profil
 
       // 3. Uninstall / native update reconciliation immediately drops uninstalled plugin (Scenarios #5 & #6)
       rmSync(join(activeDir, 'node_modules', 'second-plugin'), { recursive: true, force: true });
+      rmSync(join(activeDir, 'node_modules', 'gh-plugin'), { recursive: true, force: true });
       const rawManifest = JSON.parse(readFileSync(join(activeDir, 'package.json'), 'utf8'));
       delete rawManifest.dependencies['second-plugin'];
+      delete rawManifest.dependencies['gh-plugin'];
       writeFileSync(join(activeDir, 'package.json'), JSON.stringify(rawManifest), 'utf8');
       const afterUninstall = await host.post(CHECK_ALL_PATH, { mode: 'reconcile', reconcile: true });
       assert.deepEqual(afterUninstall.json.updatable, { 'dsh-context': '0.101.0' });
+      assert.deepEqual(afterUninstall.json.githubPackages, []);
 
       // 4. Uninstalled arbitrary package MUST be rejected cleanly by /check and /update (P0-2)
       const checkMissing = await host.post(CHECK_PATH, { packageName: 'lodash', currentVersion: '0.0.0' });

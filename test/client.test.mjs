@@ -174,6 +174,49 @@ test('Built lib/client.js integrates cleanly with Cordis 4 slots, sidebar badge,
   assert.match(settingsHtml, /Corp Registry/);
   assert.match(settingsHtml, /Public Mirror/);
   assert.match(settingsHtml, /已允许官方源回退/);
+  assert.match(settingsHtml, /更新行为/);
+
+  // Built client must use DSH 0.4.0 real theme tokens instead of removed legacy variables.
+  for (const legacyToken of [
+    '--dsw-alias-bg-elevated',
+    '--dsw-alias-bg-subtle',
+    '--dsw-alias-primary',
+    '--dsw-alias-danger'
+  ]) {
+    assert.equal(clientBundleCode.includes(legacyToken), false, `Removed legacy token still present: ${legacyToken}`);
+  }
+
+  // First-frame GitHub plugin recognition even when 0.4.0 subject.pkg omits `source`.
+  const { module: ghModule } = loadBuiltClient({
+    localStorageInit: {
+      'dsh-plugins-update:github-v1': JSON.stringify(['my-gh-plugin'])
+    }
+  });
+  const ghSlots = [];
+  const ghSlotsSvc = {
+    inject: (_n, f) => {
+      f();
+      return () => {};
+    },
+    register: (opts, render) => {
+      ghSlots.push({ opts, render });
+      return () => {};
+    },
+    entriesOfSlot: () => []
+  };
+  const { ctx: ghCtx } = createStrictCordis4Context({ services: { slots: ghSlotsSvc } });
+  ghModule.apply(ghCtx);
+  const actionReg = ghSlots.find(e => e.opts.name === 'plugins.detail.actions');
+  assert.ok(actionReg);
+  const ghHtml = renderToStaticMarkup(
+    actionReg.render({
+      subject: {
+        kind: 'bundle',
+        pkg: { name: 'my-gh-plugin', version: '1.0.0', installed: true, official: false }
+      }
+    })
+  );
+  assert.match(ghHtml, /检查中/);
 });
 
 test('Client runBatchCheck offline error warning, same-session downgrade clear, and 0.4.0 DOM sync', async () => {
@@ -209,6 +252,9 @@ test('Client runBatchCheck offline error warning, same-session downgrade clear, 
       },
       getAttribute(k) {
         return attrMap.get(k) ?? null;
+      },
+      removeAttribute(k) {
+        attrMap.delete(k);
       },
       hasAttribute(k) {
         return attrMap.has(k);
@@ -259,6 +305,9 @@ test('Client runBatchCheck offline error warning, same-session downgrade clear, 
       if (s === 'button > svg') return false;
       if (s === '[role="switch"]') return el.getAttribute('role') === 'switch';
       if (s === 'button:not([role="switch"])') return el.tagName === 'BUTTON' && el.getAttribute('role') !== 'switch';
+      if (s === 'button[data-dsh-updater-orig-pad]') {
+        return el.tagName === 'BUTTON' && el.hasAttribute('data-dsh-updater-orig-pad');
+      }
       if (s.startsWith('span[data-dsh-updater-row-badge=')) {
         const m = s.match(/="([^"]*)"/);
         return el.tagName === 'SPAN' && (!m || el.getAttribute('data-dsh-updater-row-badge') === m[1]);
@@ -404,10 +453,12 @@ test('Client runBatchCheck offline error warning, same-session downgrade clear, 
     } catch {}
   }
 
-  // 1. Native 0.4.0 [role="img"][aria-label="可更新"] deduplicates row badge on dsh-context, while third-party-two gets mounted dot host!
+  // 1. Native 0.4.0 [role="img"][aria-label="可更新"] deduplicates row badge on dsh-context, while third-party-two gets mounted dot host + safe right padding!
   assert.equal(modernNativeCard.children.some(c => c.getAttribute?.('data-dsh-updater-row-badge')), false);
   const dotHost = modernPluginUpdateCard.children.find(c => c.getAttribute?.('data-dsh-updater-row-badge') === 'third-party-two');
   assert.ok(dotHost, 'Expected 0.4.0 div[data-plugin-package] row badge host to mount cleanly');
+  const rowBtn = modernPluginUpdateCard.children.find(c => c.tagName === 'BUTTON');
+  assert.equal(rowBtn.style.paddingInlineEnd, '20px');
 
   // 2. Execute 600ms startup batch check under offline failure -> logs redacted warning & preserves localStorage cache
   const startupTimer = timers.find(t => t.ms === 600 && !t.cleared);

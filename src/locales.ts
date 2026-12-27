@@ -22,8 +22,9 @@ export const zh = {
   'confirm.ok': '确认更新',
   'confirm.close': '关闭',
 
-  'settings.title': '插件默认更新源配置',
+  'settings.title': '更新源',
   'settings.intro': '第三方插件更新时默认使用的 npm 仓库源。',
+  'settings.behaviorTitle': '更新行为',
   'settings.npmjs': 'npm 官方源',
   'settings.npmjsHint': '版本发布后立即可用，无镜像同步延迟。',
   'settings.npmmirror': '国内源 npmmirror',
@@ -96,8 +97,9 @@ export const en: Record<MessageKey, string> = {
   'confirm.ok': 'Update',
   'confirm.close': 'Close',
 
-  'settings.title': 'Default update registry',
+  'settings.title': 'Update registry',
   'settings.intro': 'The npm registry used by default when updating third-party plugins.',
+  'settings.behaviorTitle': 'Update behavior',
   'settings.npmjs': 'npm official',
   'settings.npmjsHint': 'New releases are available immediately, without mirror sync delay.',
   'settings.npmmirror': 'npmmirror',

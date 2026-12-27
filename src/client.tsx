@@ -92,6 +92,7 @@ class SafeErrorBoundary extends React.Component<SafeErrorBoundaryProps, { hasErr
 
 const SafeButton: React.FC<any> = ({ variant = 'outline', size = 'md', style, children, disabled, ...rest }) => {
   const isPrimary = variant === 'primary';
+  const isGhost = variant === 'ghost';
   const isSm = size === 'sm';
   const fallback = (
     <button
@@ -101,18 +102,25 @@ const SafeButton: React.FC<any> = ({ variant = 'outline', size = 'md', style, ch
         display: 'inline-flex',
         alignItems: 'center',
         justifyContent: 'center',
-        gap: 4,
-        padding: isSm ? '4px 10px' : '6px 14px',
+        gap: 6,
+        height: isSm ? 28 : 36,
+        padding: isSm ? '0 10px' : '0 12px',
         fontSize: isSm ? 12 : 13,
         fontWeight: 500,
-        borderRadius: 6,
+        borderRadius: isSm ? 'var(--dsw-radius-md, 8px)' : 'var(--dsw-radius-lg, 12px)',
         border: isPrimary
-          ? '1px solid var(--dsw-alias-primary, #2563eb)'
-          : '1px solid var(--dsw-alias-border-l1, #cbd5e1)',
+          ? '1px solid var(--dsw-alias-state-business-primary, #2563eb)'
+          : isGhost
+            ? '1px solid transparent'
+            : '0.5px solid var(--dsw-alias-border-l4, var(--dsw-alias-border-l1, #cbd5e1))',
         background: isPrimary
-          ? 'var(--dsw-alias-primary, #2563eb)'
-          : 'var(--dsw-alias-bg-elevated, #ffffff)',
-        color: isPrimary ? '#ffffff' : 'var(--dsw-alias-label-primary, #1e293b)',
+          ? 'var(--dsw-alias-state-business-primary, #2563eb)'
+          : isGhost
+            ? 'transparent'
+            : 'var(--dsw-alias-bg-layer-1, transparent)',
+        color: isPrimary
+          ? 'var(--dsw-alias-label-on-color, #ffffff)'
+          : 'var(--dsw-alias-label-primary, #1e293b)',
         opacity: disabled ? 0.5 : 1,
         cursor: disabled ? 'not-allowed' : 'pointer',
         lineHeight: 1.4,
@@ -145,20 +153,20 @@ const SafeTag: React.FC<{
   const palette =
     tone === 'danger'
       ? {
-          bg: 'rgba(220, 38, 38, 0.12)',
-          border: 'rgba(220, 38, 38, 0.32)',
-          color: 'var(--dsw-alias-danger, #dc2626)'
+          bg: 'color-mix(in srgb, var(--dsw-alias-state-error-primary, #dc2626) 12%, transparent)',
+          border: 'color-mix(in srgb, var(--dsw-alias-state-error-primary, #dc2626) 32%, transparent)',
+          color: 'var(--dsw-alias-state-error-primary, #dc2626)'
         }
       : tone === 'success'
         ? {
-            bg: 'rgba(22, 163, 74, 0.12)',
-            border: 'rgba(22, 163, 74, 0.3)',
-            color: '#15803d'
+            bg: 'var(--dsw-alias-state-success-tertiary, rgba(22, 163, 74, 0.12))',
+            border: 'color-mix(in srgb, var(--dsw-alias-state-success-primary, #15803d) 30%, transparent)',
+            color: 'var(--dsw-alias-state-success-primary, #15803d)'
           }
         : {
-            bg: 'rgba(37, 99, 235, 0.1)',
-            border: 'rgba(37, 99, 235, 0.25)',
-            color: 'var(--dsw-alias-primary, #2563eb)'
+            bg: 'var(--dsw-alias-state-business-tertiary, rgba(37, 99, 235, 0.1))',
+            border: 'color-mix(in srgb, var(--dsw-alias-state-business-primary, #2563eb) 28%, transparent)',
+            color: 'var(--dsw-alias-state-business-primary, #2563eb)'
           };
 
   const fallback = (
@@ -280,12 +288,12 @@ const SafeModal: React.FC<any> = ({ open, onClose, title, description, footer, c
         style={{
           width: '100%',
           maxWidth: 440,
-          borderRadius: 12,
+          borderRadius: 'var(--dsw-radius-xl, 12px)',
           padding: 20,
-          background: 'var(--dsw-alias-bg-elevated, #ffffff)',
+          background: 'var(--dsw-alias-bg-overlay, var(--dsw-alias-bg-base, #ffffff))',
           color: 'var(--dsw-alias-label-primary, #1e293b)',
-          border: '1px solid var(--dsw-alias-border-l1, #e2e8f0)',
-          boxShadow: '0 16px 40px rgba(15, 23, 42, 0.18)',
+          border: '0.5px solid var(--dsw-alias-border-l3, var(--dsw-alias-border-l1, #e2e8f0))',
+          boxShadow: '0 16px 40px rgba(15, 23, 42, 0.24)',
           boxSizing: 'border-box'
         }}
       >
@@ -548,6 +556,7 @@ function isOfficialPackage(pkg: SlotActionProps['subject']['pkg']): boolean {
 
 const UPDATABLE_STORAGE_KEY = 'dsh-plugins-update:updatable-v1';
 const UPDATED_SESSION_KEY = 'dsh-plugins-update:updated-in-session-v1';
+const GITHUB_PACKAGES_STORAGE_KEY = 'dsh-plugins-update:github-v1';
 const UI_PREFS_STORAGE_KEY = 'dsh-plugins-update:ui-prefs-v1';
 
 interface UiPrefs {
@@ -702,6 +711,7 @@ function bindSyncedConfig(ctx: any, config: any): void {
 
 const updatablePlugins = new Map<string, string>();
 const updatedInSession = new Map<string, string>();
+const githubPackages = new Set<string>();
 const updatedAtMap = new Map<string, number>();
 const updatableListeners = new Set<() => void>();
 let hasRunInitialBatchCheck = false;
@@ -731,9 +741,66 @@ function saveStorageMap(storage: Storage | undefined, key: string, source: Map<s
   } catch {}
 }
 
+function loadStorageSet(storage: Storage | undefined, key: string, target: Set<string>): void {
+  try {
+    const raw = storage?.getItem(key);
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      for (const item of parsed) {
+        if (typeof item === 'string' && item.trim()) target.add(item.trim());
+      }
+    }
+  } catch {}
+}
+
+function persistGithubPackages(): void {
+  try {
+    window.localStorage?.setItem(GITHUB_PACKAGES_STORAGE_KEY, JSON.stringify(Array.from(githubPackages)));
+  } catch {}
+}
+
+function syncGithubPackages(list: unknown): void {
+  if (!Array.isArray(list)) return;
+  const next = new Set<string>();
+  for (const item of list) {
+    if (typeof item === 'string' && item.trim() && !isOfficialPackageName(item.trim())) {
+      next.add(item.trim());
+    }
+  }
+  let changed = next.size !== githubPackages.size;
+  if (!changed) {
+    for (const pkg of next) {
+      if (!githubPackages.has(pkg)) {
+        changed = true;
+        break;
+      }
+    }
+  }
+  if (!changed) return;
+  githubPackages.clear();
+  for (const pkg of next) githubPackages.add(pkg);
+  persistGithubPackages();
+  notifyUpdatableChanged();
+}
+
+function markGithubPackage(packageName: string, isGithub: boolean): void {
+  const name = packageName.trim();
+  if (!name || isOfficialPackageName(name)) return;
+  const had = githubPackages.has(name);
+  if (isGithub && !had) {
+    githubPackages.add(name);
+    persistGithubPackages();
+  } else if (!isGithub && had) {
+    githubPackages.delete(name);
+    persistGithubPackages();
+  }
+}
+
 try {
   loadStorageMap(window.localStorage, UPDATABLE_STORAGE_KEY, updatablePlugins);
   loadStorageMap(window.sessionStorage, UPDATED_SESSION_KEY, updatedInSession);
+  loadStorageSet(window.localStorage, GITHUB_PACKAGES_STORAGE_KEY, githubPackages);
 } catch {}
 
 function persistUpdatablePlugins(): void {
@@ -853,6 +920,7 @@ function runBatchCheck(forceOrMode: boolean | CheckAllMode = false, reconcileOnl
         registryUrl: payload.registry,
         alwaysShowDetailButton: payload.alwaysShowDetailButton
       });
+      syncGithubPackages(payload.githubPackages);
       if (!payload.updatable || typeof payload.updatable !== 'object') return;
 
       const nextMap = new Map<string, string>();
@@ -997,19 +1065,27 @@ function useConfigFormState(form: any): {
   return { settings, writable: snapshot?.writable !== false, updateField };
 }
 
-const cardStyle: React.CSSProperties = {
-  padding: '16px 20px',
-  borderRadius: '10px',
-  background: 'var(--dsw-alias-bg-elevated, #ffffff)',
-  border: '1px solid var(--dsw-alias-border-l1, #e2e8f0)',
+const settingsContainerStyle: React.CSSProperties = {
+  padding: 0,
+  background: 'transparent',
+  border: 'none',
   fontSize: '13px',
   color: 'var(--dsw-alias-label-primary, #1e293b)',
   lineHeight: 1.6,
   boxSizing: 'border-box'
 };
 
+const sectionHeadingStyle: React.CSSProperties = {
+  margin: 0,
+  fontSize: '15px',
+  fontWeight: 600,
+  lineHeight: '22px',
+  color: 'var(--dsw-alias-label-primary, #1e293b)'
+};
+
 const hintStyle: React.CSSProperties = {
   fontSize: '12px',
+  lineHeight: '18px',
   color: 'var(--dsw-alias-label-secondary, #64748b)',
   marginTop: '3px',
   maxWidth: '65ch'
@@ -1017,23 +1093,27 @@ const hintStyle: React.CSSProperties = {
 
 const optionStyle = (active: boolean): React.CSSProperties => ({
   display: 'flex',
-  alignItems: 'flex-start',
-  padding: '10px 12px',
-  borderRadius: '8px',
-  border: active ? '1.5px solid var(--dsw-alias-primary, #2563eb)' : '1px solid var(--dsw-alias-border-l2, #e2e8f0)',
-  background: active ? 'rgba(37, 99, 235, 0.04)' : 'var(--dsw-alias-bg-subtle, #f8fafc)',
+  alignItems: 'center',
+  borderRadius: 'var(--dsw-radius-md, 8px)',
+  border: active
+    ? '1px solid var(--dsw-alias-border-selected, var(--dsw-alias-state-business-primary, #2563eb))'
+    : '0.5px solid var(--dsw-alias-border-l3, var(--dsw-alias-border-l2, #e2e8f0))',
+  background: active
+    ? 'var(--dsw-alias-interactive-bg-hover, rgba(37, 99, 235, 0.05))'
+    : 'var(--dsw-alias-bg-layer-1, transparent)',
   marginBottom: '8px',
-  cursor: 'pointer'
+  transition: 'background-color 140ms ease, border-color 140ms ease'
 });
 
-const smallButtonStyle: React.CSSProperties = {
-  padding: '4px 10px',
-  fontSize: '12px',
-  borderRadius: '6px',
-  border: '1px solid var(--dsw-alias-border-l1, #cbd5e1)',
-  background: 'var(--dsw-alias-bg-elevated, #ffffff)',
-  color: 'var(--dsw-alias-label-primary, #334155)',
-  cursor: 'pointer'
+const addFormPanelStyle: React.CSSProperties = {
+  marginTop: 10,
+  padding: '14px 16px',
+  borderRadius: 'var(--dsw-radius-lg, 10px)',
+  border: '0.5px solid var(--dsw-alias-border-l3, var(--dsw-alias-border-l2, #e2e8f0))',
+  background: 'var(--dsw-alias-bg-layer-1, transparent)',
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 12
 };
 
 const inputLabelStyle: React.CSSProperties = {
@@ -1046,24 +1126,30 @@ const inputLabelStyle: React.CSSProperties = {
 
 const textInputStyle: React.CSSProperties = {
   width: '100%',
-  height: 32,
+  height: 34,
   padding: '0 10px',
-  borderRadius: 6,
-  border: '1px solid var(--dsw-alias-border-l1, #cbd5e1)',
-  background: 'var(--dsw-alias-bg-elevated, #ffffff)',
+  borderRadius: 'var(--dsw-radius-md, 8px)',
+  border: '0.5px solid var(--dsw-alias-border-l4, var(--dsw-alias-border-l1, #cbd5e1))',
+  background: 'var(--dsw-alias-bg-base, transparent)',
   color: 'var(--dsw-alias-label-primary, #1e293b)',
   fontSize: '13px',
   boxSizing: 'border-box'
 };
 
-const switchRowStyle: React.CSSProperties = {
+const settingRowStyle = (isLast: boolean): React.CSSProperties => ({
   display: 'flex',
   alignItems: 'center',
   justifyContent: 'space-between',
-  gap: 16,
-  paddingTop: 12,
-  marginTop: 12,
-  borderTop: '1px solid var(--dsw-alias-border-l2, #e2e8f0)'
+  gap: 20,
+  padding: '14px 0',
+  borderBottom: isLast ? 'none' : '0.5px solid var(--dsw-alias-border-l3, var(--dsw-alias-border-l2, #e2e8f0))'
+});
+
+const settingRowTitleStyle: React.CSSProperties = {
+  fontWeight: 400,
+  fontSize: 14,
+  lineHeight: '22px',
+  color: 'var(--dsw-alias-label-primary, #1e293b)'
 };
 
 interface RegistrySettingsCardProps {
@@ -1171,211 +1257,242 @@ export const RegistrySettingsCard: React.FC<RegistrySettingsCardProps> = ({ form
   };
 
   return (
-    <div style={cardStyle}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
-        <span style={{ fontSize: 15, fontWeight: 600 }}>{t('settings.title')}</span>
-        {notice && (
-          <span role="status" style={{ fontSize: 12, color: '#15803d' }}>
-            {t(notice.key, notice.params)}
-          </span>
+    <div style={settingsContainerStyle}>
+      <div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 4 }}>
+          <h4 style={sectionHeadingStyle}>{t('settings.title')}</h4>
+          {notice && (
+            <span role="status" style={{ fontSize: 12, color: 'var(--dsw-alias-state-success-primary, #15803d)' }}>
+              {t(notice.key, notice.params)}
+            </span>
+          )}
+        </div>
+        <div style={{ ...hintStyle, marginBottom: 14 }}>{t('settings.intro')}</div>
+
+        {BUILTIN_REGISTRIES.map(item => {
+          const active = isCurrent(item.value);
+          return (
+            <div key={item.value} style={optionStyle(active)}>
+              <label
+                style={{
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  flex: 1,
+                  padding: '10px 12px',
+                  cursor: writable ? 'pointer' : 'default'
+                }}
+              >
+                <input
+                  type="radio"
+                  checked={active}
+                  onChange={() => void select(item.value)}
+                  disabled={!writable}
+                  style={{
+                    marginRight: 10,
+                    marginTop: 3,
+                    accentColor: 'var(--dsw-alias-state-business-primary, #2563eb)'
+                  }}
+                />
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontWeight: 500, fontSize: 13 }}>
+                    {t(item.labelKey)}{' '}
+                    <span
+                      style={{
+                        fontFamily: 'var(--dsw-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace)',
+                        fontWeight: 400,
+                        fontSize: 12,
+                        color: 'var(--dsw-alias-label-secondary, #64748b)',
+                        overflowWrap: 'anywhere'
+                      }}
+                    >
+                      {item.url}
+                    </span>
+                  </div>
+                  <div style={hintStyle}>{t(item.hintKey)}</div>
+                </div>
+              </label>
+            </div>
+          );
+        })}
+
+        {settings.customRegistries.map(item => {
+          const active = isCurrent(item.url);
+          return (
+            <div key={item.url} style={optionStyle(active)}>
+              <label
+                style={{
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  flex: 1,
+                  minWidth: 0,
+                  padding: '10px 12px',
+                  cursor: writable ? 'pointer' : 'default'
+                }}
+              >
+                <input
+                  type="radio"
+                  checked={active}
+                  onChange={() => void select(item.url)}
+                  disabled={!writable}
+                  style={{
+                    marginRight: 10,
+                    marginTop: 3,
+                    accentColor: 'var(--dsw-alias-state-business-primary, #2563eb)'
+                  }}
+                />
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontWeight: 500, fontSize: 13 }}>
+                    {item.name || t('settings.customFallbackName')}{' '}
+                    <span
+                      style={{
+                        fontFamily: 'var(--dsw-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace)',
+                        fontWeight: 400,
+                        fontSize: 12,
+                        color: 'var(--dsw-alias-label-secondary, #64748b)',
+                        overflowWrap: 'anywhere'
+                      }}
+                    >
+                      {item.url}
+                    </span>
+                  </div>
+                  <div style={hintStyle}>
+                    {t('settings.customHint')}
+                    {item.allowPublicFallback === true ? ` · ${t('settings.customFallbackTag')}` : ''}
+                  </div>
+                </div>
+              </label>
+              {writable && (
+                <div style={{ marginRight: 10, flexShrink: 0 }}>
+                  <SafeButton
+                    variant="ghost"
+                    size="sm"
+                    style={{ color: 'var(--dsw-alias-state-error-primary, #dc2626)' }}
+                    onClick={() => void removeCustom(item.url)}
+                  >
+                    {t('settings.delete')}
+                  </SafeButton>
+                </div>
+              )}
+            </div>
+          );
+        })}
+
+        {!adding && (
+          <div style={{ marginTop: 10 }}>
+            <SafeButton variant="outline" size="sm" onClick={() => setAdding(true)} disabled={!writable}>
+              {t('settings.addCustom')}
+            </SafeButton>
+          </div>
+        )}
+        {adding && (
+          <div style={addFormPanelStyle}>
+            <div>
+              <label htmlFor={customNameId} style={inputLabelStyle}>
+                {t('settings.customNameLabel')}
+              </label>
+              <input
+                id={customNameId}
+                value={name}
+                onChange={event => setName(event.target.value)}
+                placeholder={t('settings.customNamePlaceholder')}
+                style={textInputStyle}
+              />
+            </div>
+            <div>
+              <label htmlFor={customUrlId} style={inputLabelStyle}>
+                {t('settings.customUrlLabel')}
+              </label>
+              <input
+                id={customUrlId}
+                type="url"
+                value={url}
+                onChange={event => setUrl(event.target.value)}
+                placeholder={t('settings.customUrlPlaceholder')}
+                style={textInputStyle}
+              />
+            </div>
+            <label
+              htmlFor={customFallbackId}
+              style={{
+                display: 'flex',
+                alignItems: 'flex-start',
+                gap: 8,
+                fontSize: 12,
+                color: 'var(--dsw-alias-label-secondary, #64748b)',
+                cursor: writable ? 'pointer' : 'default'
+              }}
+            >
+              <input
+                id={customFallbackId}
+                type="checkbox"
+                checked={allowPublicFallback}
+                onChange={event => setAllowPublicFallback(event.target.checked)}
+                disabled={!writable}
+                style={{
+                  marginTop: 2,
+                  accentColor: 'var(--dsw-alias-state-business-primary, #2563eb)'
+                }}
+              />
+              <span>
+                <span style={{ display: 'block', color: 'var(--dsw-alias-label-primary, #1e293b)' }}>
+                  {t('settings.customAllowPublicFallback')}
+                </span>
+                <span style={{ display: 'block', marginTop: 2 }}>{t('settings.customAllowPublicFallbackHint')}</span>
+              </span>
+            </label>
+            {errorKey && (
+              <div role="alert" style={{ color: 'var(--dsw-alias-state-error-primary, #b91c1c)', fontSize: 12 }}>
+                {t(errorKey)}
+              </div>
+            )}
+            <div style={{ display: 'flex', gap: 8 }}>
+              <SafeButton variant="primary" size="sm" onClick={() => void addCustom()} disabled={!writable}>
+                {t('settings.saveUse')}
+              </SafeButton>
+              <SafeButton
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setAdding(false);
+                  setAllowPublicFallback(false);
+                  setErrorKey('');
+                }}
+              >
+                {t('settings.cancel')}
+              </SafeButton>
+            </div>
+          </div>
         )}
       </div>
-      <div style={{ ...hintStyle, marginBottom: 10 }}>{t('settings.intro')}</div>
 
-      {BUILTIN_REGISTRIES.map(item => {
-        const active = isCurrent(item.value);
-        return (
-          <div key={item.value} style={{ ...optionStyle(active), padding: 0, alignItems: 'center', cursor: 'default' }}>
-            <label
-              style={{
-                display: 'flex',
-                alignItems: 'flex-start',
-                flex: 1,
-                padding: '10px 12px',
-                cursor: writable ? 'pointer' : 'default'
-              }}
-            >
-              <input
-                type="radio"
-                checked={active}
-                onChange={() => void select(item.value)}
-                disabled={!writable}
-                style={{ marginRight: 10, marginTop: 3 }}
-              />
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontWeight: 600 }}>
-                  {t(item.labelKey)}{' '}
-                  <span style={{ fontFamily: 'monospace', fontWeight: 400, overflowWrap: 'anywhere' }}>{item.url}</span>
-                </div>
-                <div style={hintStyle}>{t(item.hintKey)}</div>
-              </div>
-            </label>
-          </div>
-        );
-      })}
+      <div style={{ marginTop: 28 }}>
+        <h4 style={{ ...sectionHeadingStyle, marginBottom: 4 }}>{t('settings.behaviorTitle')}</h4>
 
-      {settings.customRegistries.map(item => {
-        const active = isCurrent(item.url);
-        return (
-          <div key={item.url} style={{ ...optionStyle(active), padding: 0, alignItems: 'center', cursor: 'default' }}>
-            <label
-              style={{
-                display: 'flex',
-                alignItems: 'flex-start',
-                flex: 1,
-                minWidth: 0,
-                padding: '10px 12px',
-                cursor: writable ? 'pointer' : 'default'
-              }}
-            >
-              <input
-                type="radio"
-                checked={active}
-                onChange={() => void select(item.url)}
-                disabled={!writable}
-                style={{ marginRight: 10, marginTop: 3 }}
-              />
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontWeight: 600 }}>
-                  {item.name || t('settings.customFallbackName')}{' '}
-                  <span style={{ fontFamily: 'monospace', fontWeight: 400, overflowWrap: 'anywhere' }}>{item.url}</span>
-                </div>
-                <div style={hintStyle}>
-                  {t('settings.customHint')}
-                  {item.allowPublicFallback === true ? ` · ${t('settings.customFallbackTag')}` : ''}
-                </div>
-              </div>
-            </label>
-            {writable && (
-              <button
-                type="button"
-                style={{
-                  ...smallButtonStyle,
-                  color: 'var(--dsw-alias-danger, #dc2626)',
-                  borderColor: 'rgba(220, 38, 38, 0.35)',
-                  alignSelf: 'flex-start',
-                  marginTop: 10,
-                  marginRight: 12
-                }}
-                onClick={() => void removeCustom(item.url)}
-              >
-                {t('settings.delete')}
-              </button>
-            )}
+        <div style={settingRowStyle(false)}>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={settingRowTitleStyle}>{t('settings.fallback')}</div>
+            <div style={hintStyle}>{t('settings.fallbackHint')}</div>
           </div>
-        );
-      })}
-
-      {!adding && (
-        <button type="button" style={smallButtonStyle} onClick={() => setAdding(true)} disabled={!writable}>
-          {t('settings.addCustom')}
-        </button>
-      )}
-      {adding && (
-        <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <div>
-            <label htmlFor={customNameId} style={inputLabelStyle}>
-              {t('settings.customNameLabel')}
-            </label>
-            <input
-              id={customNameId}
-              value={name}
-              onChange={event => setName(event.target.value)}
-              placeholder={t('settings.customNamePlaceholder')}
-              style={textInputStyle}
-            />
-          </div>
-          <div>
-            <label htmlFor={customUrlId} style={inputLabelStyle}>
-              {t('settings.customUrlLabel')}
-            </label>
-            <input
-              id={customUrlId}
-              type="url"
-              value={url}
-              onChange={event => setUrl(event.target.value)}
-              placeholder={t('settings.customUrlPlaceholder')}
-              style={textInputStyle}
-            />
-          </div>
-          <label
-            htmlFor={customFallbackId}
-            style={{
-              display: 'flex',
-              alignItems: 'flex-start',
-              gap: 8,
-              fontSize: 12,
-              color: 'var(--dsw-alias-label-secondary, #64748b)',
-              cursor: writable ? 'pointer' : 'default'
-            }}
-          >
-            <input
-              id={customFallbackId}
-              type="checkbox"
-              checked={allowPublicFallback}
-              onChange={event => setAllowPublicFallback(event.target.checked)}
-              disabled={!writable}
-              style={{ marginTop: 2 }}
-            />
-            <span>
-              <span style={{ display: 'block', color: 'var(--dsw-alias-label-primary, #1e293b)' }}>
-                {t('settings.customAllowPublicFallback')}
-              </span>
-              <span style={{ display: 'block', marginTop: 2 }}>{t('settings.customAllowPublicFallbackHint')}</span>
-            </span>
-          </label>
-          {errorKey && (
-            <div role="alert" style={{ color: 'var(--dsw-alias-danger, #b91c1c)', fontSize: 12 }}>
-              {t(errorKey)}
-            </div>
-          )}
-          <div style={{ display: 'flex', gap: 8 }}>
-            <SafeButton variant="primary" size="sm" onClick={() => void addCustom()} disabled={!writable}>
-              {t('settings.saveUse')}
-            </SafeButton>
-            <SafeButton
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                setAdding(false);
-                setAllowPublicFallback(false);
-                setErrorKey('');
-              }}
-            >
-              {t('settings.cancel')}
-            </SafeButton>
-          </div>
+          <SafeSwitch
+            checked={settings.fallbackToOfficial}
+            disabled={!writable}
+            label={t('settings.fallback')}
+            onChange={next => void updateField('fallbackToOfficial', next)}
+          />
         </div>
-      )}
 
-      <div style={{ ...switchRowStyle, marginTop: 16, paddingTop: 14 }}>
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ fontWeight: 500, fontSize: 13, color: 'var(--dsw-alias-label-primary, #1e293b)' }}>
-            {t('settings.fallback')}
+        <div style={settingRowStyle(true)}>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={settingRowTitleStyle}>{t('settings.alwaysShowDetail')}</div>
+            <div style={hintStyle}>{t('settings.alwaysShowDetailHint')}</div>
           </div>
-          <div style={hintStyle}>{t('settings.fallbackHint')}</div>
+          <SafeSwitch
+            checked={settings.alwaysShowDetailButton}
+            disabled={!writable}
+            label={t('settings.alwaysShowDetail')}
+            onChange={next => void updateField('alwaysShowDetailButton', next)}
+          />
         </div>
-        <SafeSwitch
-          checked={settings.fallbackToOfficial}
-          disabled={!writable}
-          label={t('settings.fallback')}
-          onChange={next => void updateField('fallbackToOfficial', next)}
-        />
-      </div>
-
-      <div style={switchRowStyle}>
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ fontWeight: 500, fontSize: 13, color: 'var(--dsw-alias-label-primary, #1e293b)' }}>
-            {t('settings.alwaysShowDetail')}
-          </div>
-          <div style={hintStyle}>{t('settings.alwaysShowDetailHint')}</div>
-        </div>
-        <SafeSwitch
-          checked={settings.alwaysShowDetailButton}
-          disabled={!writable}
-          label={t('settings.alwaysShowDetail')}
-          onChange={next => void updateField('alwaysShowDetailButton', next)}
-        />
       </div>
     </div>
   );
@@ -1394,8 +1511,10 @@ interface UpdaterActionButtonProps extends SlotActionProps {
 
 function isGithubPackage(pkg: SlotActionProps['subject']['pkg'], checkResult?: CheckUpdateResult | null): boolean {
   if (checkResult?.isGithub === true) return true;
+  if (checkResult?.isGithub === false) return false;
   const source = typeof pkg?.source === 'string' ? pkg.source : '';
-  return /github:|github\.com/i.test(source);
+  if (/github:|github\.com/i.test(source)) return true;
+  return typeof pkg?.name === 'string' && githubPackages.has(pkg.name);
 }
 
 export const UpdaterActionButton: React.FC<UpdaterActionButtonProps> = ({ subject, localeBridge }) => {
@@ -1506,6 +1625,9 @@ export const UpdaterActionButton: React.FC<UpdaterActionButtonProps> = ({ subjec
         registryUrl: payload.registry,
         alwaysShowDetailButton: payload.alwaysShowDetailButton
       });
+      if (typeof payload.isGithub === 'boolean') {
+        markGithubPackage(packageName, payload.isGithub);
+      }
       setCheckResult(payload);
       if (payload.hasUpdate && payload.latestVersion) {
         markPluginUpdatable(packageName, payload.latestVersion, true);
@@ -1663,11 +1785,11 @@ export const UpdaterActionButton: React.FC<UpdaterActionButtonProps> = ({ subjec
   const showMessage = Boolean(messageText) && (isGithub || status !== 'success');
 
   return (
-    <div style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'flex-start', gap: 4 }}>
+    <div style={{ display: 'inline-flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
       {isGithub ? (
         <SafeButton
           variant={status === 'has_update' ? 'primary' : 'outline'}
-          size="sm"
+          size="md"
           onClick={onButtonClick}
           disabled={status === 'checking' || status === 'updating'}
         >
@@ -1678,7 +1800,7 @@ export const UpdaterActionButton: React.FC<UpdaterActionButtonProps> = ({ subjec
           {status === 'has_update' && (
             <SafeButton
               variant="outline"
-              size="sm"
+              size="md"
               onClick={() => setConfirmOpen(true)}
               title={t('action.fastUpdateTip')}
             >
@@ -1686,20 +1808,35 @@ export const UpdaterActionButton: React.FC<UpdaterActionButtonProps> = ({ subjec
             </SafeButton>
           )}
           {status === 'updating' && (
-            <span style={{ fontSize: 12, color: 'var(--dsw-alias-label-secondary, #64748b)' }}>{t('action.updating')}</span>
+            <span style={{ fontSize: 13, color: 'var(--dsw-alias-label-secondary, #64748b)' }}>{t('action.updating')}</span>
           )}
           {status === 'success' && (
-            <span style={{ fontSize: 12, color: '#15803d' }}>{messageText || t('action.success')}</span>
+            <span style={{ fontSize: 13, color: 'var(--dsw-alias-state-success-primary, #15803d)' }}>
+              {messageText || t('action.success')}
+            </span>
           )}
           {status === 'error' && (
-            <SafeButton variant="outline" size="sm" onClick={() => void fetchCheck()}>
+            <SafeButton variant="outline" size="md" onClick={() => void fetchCheck()}>
               {t('action.retry')}
             </SafeButton>
           )}
         </>
       )}
       {showMessage && (
-        <div style={{ fontSize: 12, color: status === 'error' ? '#b91c1c' : '#15803d', maxWidth: 360 }}>{messageText}</div>
+        <span
+          role={status === 'error' ? 'alert' : 'status'}
+          style={{
+            fontSize: 12,
+            lineHeight: 1.4,
+            color:
+              status === 'error'
+                ? 'var(--dsw-alias-state-error-primary, #b91c1c)'
+                : 'var(--dsw-alias-state-success-primary, #15803d)',
+            maxWidth: 320
+          }}
+        >
+          {messageText}
+        </span>
       )}
 
       <SafeModal
@@ -1727,6 +1864,7 @@ export const UpdaterActionButton: React.FC<UpdaterActionButtonProps> = ({ subjec
 
 const SIDEBAR_BADGE_ATTR = 'data-dsh-updater-sidebar-badge';
 const ROW_BADGE_ATTR = 'data-dsh-updater-row-badge';
+const ROW_ORIG_PAD_ATTR = 'data-dsh-updater-orig-pad';
 // Covers all 8 UI locales shipped in DSH ui-plugin-manager (zh, en, ja, es, fr, de, ru, pt).
 const NATIVE_UPDATE_LABELS = new Set([
   '可更新',
@@ -1777,21 +1915,51 @@ function hasNativeUpdateTag(card: HTMLElement, t: Translator): boolean {
   return false;
 }
 
+function applyRowDotPadding(card: HTMLElement, hasCompactChevron: boolean): void {
+  const openBtn = card.querySelector<HTMLElement>('button:not([role="switch"])');
+  if (!openBtn) return;
+  if (!openBtn.hasAttribute(ROW_ORIG_PAD_ATTR)) {
+    openBtn.setAttribute(ROW_ORIG_PAD_ATTR, openBtn.style.paddingInlineEnd || '');
+  }
+  const desired = hasCompactChevron ? '38px' : '20px';
+  if (openBtn.style.paddingInlineEnd !== desired) {
+    openBtn.style.paddingInlineEnd = desired;
+  }
+}
+
+function restoreRowDotPadding(card: HTMLElement): void {
+  const openBtn = card.querySelector<HTMLElement>(`button[${ROW_ORIG_PAD_ATTR}]`);
+  if (!openBtn) return;
+  const orig = openBtn.getAttribute(ROW_ORIG_PAD_ATTR) || '';
+  openBtn.style.paddingInlineEnd = orig;
+  openBtn.removeAttribute(ROW_ORIG_PAD_ATTR);
+}
+
+function syncModernRowBadgeHost(card: HTMLElement, host: HTMLElement): void {
+  const switchEl = card.querySelector<HTMLElement>('[role="switch"]');
+  if (switchEl && switchEl.parentElement === card) {
+    host.style.cssText =
+      'display: inline-flex; align-items: center; flex: none; margin-inline-start: 4px; margin-inline-end: 6px; cursor: pointer;';
+    restoreRowDotPadding(card);
+    return;
+  }
+  const hasCompactChevron = Boolean(card.querySelector('button > svg'));
+  const rightOffset = hasCompactChevron ? '28px' : '8px';
+  host.style.cssText = `position: absolute; inset-inline-end: ${rightOffset}; top: 50%; transform: translateY(-50%); display: inline-flex; align-items: center; pointer-events: auto; cursor: pointer; z-index: 1;`;
+  applyRowDotPadding(card, hasCompactChevron);
+}
+
 function mountRowBadgeHost(card: HTMLElement, pkgName: string): HTMLElement {
   const host = document.createElement('span');
   host.setAttribute(ROW_BADGE_ATTR, pkgName);
   if (card.tagName !== 'LI') {
     const switchEl = card.querySelector<HTMLElement>('[role="switch"]');
     if (switchEl && switchEl.parentElement === card) {
-      host.style.cssText =
-        'display: inline-flex; align-items: center; flex: none; margin-inline-start: 4px; margin-inline-end: 6px; cursor: pointer;';
       card.insertBefore(host, switchEl);
     } else {
-      const hasCompactChevron = Boolean(card.querySelector('button > svg'));
-      const rightOffset = hasCompactChevron ? '28px' : '8px';
-      host.style.cssText = `position: absolute; inset-inline-end: ${rightOffset}; top: 50%; transform: translateY(-50%); display: inline-flex; align-items: center; pointer-events: auto; cursor: pointer; z-index: 1;`;
       card.appendChild(host);
     }
+    syncModernRowBadgeHost(card, host);
     return host;
   }
 
@@ -1964,7 +2132,7 @@ const SidebarPluginsTrailingBadge: React.FC<SidebarPluginsTrailingProps> = ({ wi
               display: 'inline-flex',
               alignItems: 'center',
               pointerEvents: 'none',
-              transform: 'scale(0.75) translate(3px, -3px)',
+              transform: 'scale(0.78) translate(2px, -2px)',
               transformOrigin: 'top right'
             }
       }
@@ -2124,6 +2292,8 @@ const UpdateRemindersOverlay: React.FC<UpdateRemindersOverlayProps> = ({ slots, 
         if (latestVersion && !nativeHasUpdate) {
           if (!host) {
             host = mountRowBadgeHost(card, pkgName);
+          } else if (card.tagName !== 'LI') {
+            syncModernRowBadgeHost(card, host);
           }
           nextRowTargets.push({
             packageName: pkgName,
@@ -2132,8 +2302,9 @@ const UpdateRemindersOverlay: React.FC<UpdateRemindersOverlayProps> = ({ slots, 
             card,
             isCompactRow: card.tagName !== 'LI'
           });
-        } else if (host) {
-          host.remove();
+        } else {
+          if (host) host.remove();
+          if (card.tagName !== 'LI') restoreRowDotPadding(card);
         }
       }
 
@@ -2303,6 +2474,7 @@ const UpdateRemindersOverlay: React.FC<UpdateRemindersOverlayProps> = ({ slots, 
 
   useEffect(() => {
     return () => {
+      document.querySelectorAll<HTMLElement>('[data-plugin-package]').forEach(card => restoreRowDotPadding(card));
       document.querySelectorAll(`[${SIDEBAR_BADGE_ATTR}], [${ROW_BADGE_ATTR}]`).forEach(el => el.remove());
     };
   }, []);
