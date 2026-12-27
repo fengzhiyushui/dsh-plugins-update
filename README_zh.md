@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/fengzhiyushui/dsh-plugins-update/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT" /></a>
-  <a href="https://github.com/fengzhiyushui/dsh-plugins-update/releases"><img src="https://img.shields.io/badge/Release-v0.2.8-brightgreen.svg" alt="Release" /></a>
+  <a href="https://github.com/fengzhiyushui/dsh-plugins-update/releases"><img src="https://img.shields.io/badge/Release-v0.2.9-brightgreen.svg" alt="Release" /></a>
   <a href="https://awesome-dsh-plugin.com"><img src="https://awesome-dsh-plugin.com/badge.svg" alt="Awesome DSH Plugin" /></a>
 </p>
 
@@ -21,7 +21,7 @@
 
 ---
 
-> **重要提醒**：DSH 自 `0.2.2-rc.1` 起已原生支持插件更新，本插件已与原生机制协同适配（兼容 `0.2.2-rc.1` ~ `0.3.0-rc.4`）。
+> **重要提醒**：DSH 自 `0.2.2-rc.1` 起已原生支持插件更新，本插件已与原生机制协同适配（兼容 `0.2.2-rc.1` ~ `0.4.0-rc.1`）。
 
 ## 插件介绍
 
@@ -39,7 +39,7 @@
 - **原生优先与按需开关**：默认将 npm 官方源详情页更新交由 DSH 原生按钮处理，消除双按钮冲突；需要单步直装或策略豁免时，可在插件配置中开启「始终在插件详情页显示『极速更新』按钮」；
 - **供应链安全观察期（`minimumReleaseAge`）单包精准穿透**：遇到刚发布尚在观察期内的新版本时，自动识别策略拦截并在 `pnpm-workspace.yaml` 中写入精确的 `<package>@<version>` 单包豁免，不放开传递依赖的 24 小时安全保护；
 - **轻量高速并发检测**：纯异步 HTTP Fetch 直连与并发探测，检测阶段不启动 `pnpm view` 子进程；
-- **多源配置与失败自动回滚**：支持 npm 官方源、国内 `npmmirror` 镜像及自定义私有源（可配置失败自动回退官方源），更新前后自动记录快照并在失败或校验不通过时恢复配置；
+- **多源配置与失败自动回滚**：支持 npm 官方源、国内 `npmmirror` 镜像及自定义 HTTPS 私有源（公共镜像支持失败自动回退官方源，私有源默认隔离并按需授权），更新前后自动记录快照并在失败或校验不通过时恢复配置；
 - **全原生组件与双语支持**：界面交互基于 DSH 原生 UI 组件构建，跟随宿主语言自动切换简体中文与 English。
 
 ## 安装
@@ -66,7 +66,9 @@ dsh plugin --profile desktop add fengzhiyushui/dsh-plugins-update
 
 ```bash
 pnpm install
+pnpm run typecheck
 pnpm run build
+pnpm test
 ```
 
 ## 许可证

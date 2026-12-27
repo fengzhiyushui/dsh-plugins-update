@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/fengzhiyushui/dsh-plugins-update/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT" /></a>
-  <a href="https://github.com/fengzhiyushui/dsh-plugins-update/releases"><img src="https://img.shields.io/badge/Release-v0.2.8-brightgreen.svg" alt="Release" /></a>
+  <a href="https://github.com/fengzhiyushui/dsh-plugins-update/releases"><img src="https://img.shields.io/badge/Release-v0.2.9-brightgreen.svg" alt="Release" /></a>
   <a href="https://awesome-dsh-plugin.com"><img src="https://awesome-dsh-plugin.com/badge.svg" alt="Awesome DSH Plugin" /></a>
 </p>
 
@@ -21,7 +21,7 @@
 
 ---
 
-> **Important Notice**: DSH natively supports plugin updates since `0.2.2-rc.1`. This plugin coexists seamlessly with the native updater (compatible with `0.2.2-rc.1` ~ `0.3.0-rc.4`).
+> **Important Notice**: DSH natively supports plugin updates since `0.2.2-rc.1`. This plugin coexists seamlessly with the native updater (compatible with `0.2.2-rc.1` ~ `0.4.0-rc.1`).
 
 ## Introduction
 
@@ -39,7 +39,7 @@
 - **Native-First Coexistence + Optional Toggle**: Yields standard official npm detail pages to DSH native by default, while keeping GitHub plugins, mirror/custom registries, and an explicit settings toggle ready whenever single-step fast updates are needed;
 - **Scoped Release Age Policy Bypass**: Automatically catches pnpm `minimumReleaseAge` rejections and writes a targeted single-package exemption (`<package>@<version>` in `pnpm-workspace.yaml`) without weakening 24-hour cooling protection for transitive dependencies;
 - **Snapshot & Safe Rollback**: Snapshots `package.json` and `pnpm-lock.yaml` before updates, verifies installed semver versions afterward, and restores/realigns on failure;
-- **Multi-Registry & Fallback**: Supports npm official, `npmmirror`, and custom HTTP/HTTPS registries with optional fallback retry to npm official;
+- **Multi-Registry & Fallback**: Supports npm official, `npmmirror`, and custom HTTPS registries with opt-in fallback retry to npm official;
 - **Native Design System & Bilingual (i18n)**: Built with DSH UI primitives and synchronized English / Simplified Chinese localization.
 
 ## Install
@@ -66,7 +66,9 @@ dsh plugin --profile desktop add fengzhiyushui/dsh-plugins-update
 
 ```bash
 pnpm install
+pnpm run typecheck
 pnpm run build
+pnpm test
 ```
 
 ## License

@@ -2,6 +2,25 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.9] - 2026-12-27
+
+### Added
+- Adapted installed list row badges and native update detection (`[data-plugin-package]`, `[role="img"][aria-label]`) for DSH `0.4.0-alpha.1` / `0.4.0-rc.1` two-column `MyPluginsWorkspace` layouts alongside `< 0.4` `PackageCard` rows.
+- Added automated unit, SSRF/rollback/YAML policy, client DOM/slot, and strict Cordis 4 Proxy integration tests (`pnpm test` and `pnpm run typecheck`, integrated into CI).
+
+### Fixed
+- **Cordis 4 backend crash**: Removed remaining `ctx.root` / `ctx?.root` property reads in `getService`, `readAllBundles`, and `refreshAfterInstall` that threw `cannot get property "root" without inject` on startup batch check (`/check-all`), `/check`, and `/update`.
+- **Active profile isolation**: Preferred `ctx.get('profileContext')` (`name`, `dir`, `packageManager`) and isolated `DSH_PROFILE` environments so custom profiles never read or mutate other profiles, and forwarded desktop `packageManager` / `DSH_DESKTOP_NODE_EXECUTABLE` context to fallback commands.
+- **Installed package guard**: Required `/check` and `/update` targets to be declared/installed in the active profile with a readable on-disk `package.json` version (blocking arbitrary uninstalled npm packages when `bundle === undefined` and rejecting `0.0.0` fallbacks).
+- **Writer lock & truthful rollback**: Checked `<profileDir>/package.json.lock` (including same-process `process.pid` locks held by native `PluginManager`) and `.plugin-manager/run.json` before mutating manifests or restoring snapshots, skipped snapshot overwrites on `FILE_LOCK_TIMEOUT` contention, deleted newly generated `pnpm-lock.yaml` files when `snapshot.lockfile === null`, and re-verified disk versions before reporting `rollback: 'restored'`.
+- **Self-update concurrency lock**: Kept `runningProfiles` held across the delayed 1500ms `refreshAfterInstall()` window during self-updates.
+- **Sidebar & refresh sync**: Triggered forced remote reconciliation when DSH's native refresh (`aria-busy`) finishes or native update indicators appear, reconciled on plugin uninstalls/updates (including same-session downgrades), added redacted diagnostics (`ctx.logger` & `console.warn`), preserved valid cached entries on offline startup failures, capped batch check-all wait window at `60s`, isolated in-flight tasks by `(profileDir, registry, mode)`, and filtered irrelevant `MutationObserver` DOM churn.
+- **Private type surface & hygiene**: Pruned stale versions for the same package when writing `minimumReleaseAgeExclude` in `pnpm-workspace.yaml` and moved internal helpers out of `lib/index.d.ts`.
+
+### Security
+- **Registry SSRF & supply-chain hardening**: Enforced credential-free HTTPS URLs in `normalizeRegistryUrl` and `assertSafeRemoteUrl`, blocked loopback/link-local/cloud-metadata hosts (including decimal/hex/IPv6-mapped representations and DNS-resolved loopback/IMDS answers), validated manual redirects (`redirect: 'manual'`), bounded JSON response payloads to `4 MiB`, and prevented custom/private registries from falling back to public `registry.npmjs.org` unless explicitly authorized (`allowPublicFallback`).
+- Strict `parseSemver` validation on remote version responses and numeric-token fallback in `compareSemver`.
+
 ## [0.2.8] - 2026-12-22
 
 ### Fixed

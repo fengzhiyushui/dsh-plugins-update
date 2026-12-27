@@ -30,6 +30,7 @@ function emitDeclarations() {
   execFileSync(process.execPath, [tscBin, '--emitDeclarationOnly'], { stdio: 'inherit' });
   rmSync('lib/locales.d.ts', { force: true });
   rmSync('lib/dsh-primitives.d.ts', { force: true });
+  rmSync('lib/internal.d.ts', { force: true });
   console.log('✅ Generated type declarations');
 }
 

@@ -15,6 +15,7 @@ import {
   normalizeRegistryUrl,
   resolveRegistryUrl,
   versionGte,
+  type CheckAllMode,
   type CheckAllParams,
   type CheckAllResult,
   type CheckUpdateParams,
@@ -30,7 +31,7 @@ import { en, zh } from './locales.js';
 declare const require: ((id: string) => any) | undefined;
 
 const CHECK_TIMEOUT_MS = 15_000;
-const BATCH_CHECK_TIMEOUT_MS = 25_000;
+const BATCH_CHECK_TIMEOUT_MS = 60_000;
 const UPDATE_TIMEOUT_MS = 300_000;
 
 // --- Guarded DSH UI Primitives loader & self-defense components -----------------------
@@ -530,6 +531,7 @@ const ERROR_KEY_BY_CODE: Record<string, string> = {
   [ERROR_CODES.timeout]: 'error.timeout',
   [ERROR_CODES.verificationFailed]: 'error.verificationFailed',
   [ERROR_CODES.rollbackFailed]: 'error.rollbackFailed',
+  [ERROR_CODES.unsafeRegistry]: 'error.unsafeRegistry',
   [ERROR_CODES.forbidden]: 'error.forbidden'
 };
 
@@ -700,8 +702,10 @@ function bindSyncedConfig(ctx: any, config: any): void {
 
 const updatablePlugins = new Map<string, string>();
 const updatedInSession = new Map<string, string>();
+const updatedAtMap = new Map<string, number>();
 const updatableListeners = new Set<() => void>();
 let hasRunInitialBatchCheck = false;
+let batchGeneration = 0;
 let batchCheckAbortController: AbortController | null = null;
 
 function loadStorageMap(storage: Storage | undefined, key: string, target: Map<string, string>): void {
@@ -746,12 +750,25 @@ function notifyUpdatableChanged(): void {
   }
 }
 
-function markPluginUpdatable(packageName: string, latestVersion: string): void {
+function redactClientError(input: unknown): string {
+  return String(input || 'unknown error')
+    .replace(/\/\/[^/@\s]+:[^/@\s]+@/g, '//***:***@')
+    .replace(/(token|password|secret|authorization)=([^&\s]+)/gi, '$1=***');
+}
+
+function markPluginUpdatable(packageName: string, latestVersion: string, authoritative = false): void {
   const name = packageName.trim();
   const ver = latestVersion.trim().replace(/^[v^~]/, '');
   if (!name || !ver || isOfficialPackageName(name)) return;
-  const alreadyUpdatedTo = updatedInSession.get(name);
-  if (alreadyUpdatedTo && versionGte(alreadyUpdatedTo, ver)) return;
+  if (authoritative) {
+    updatedInSession.delete(name);
+    try {
+      saveStorageMap(window.sessionStorage, UPDATED_SESSION_KEY, updatedInSession);
+    } catch {}
+  } else {
+    const alreadyUpdatedTo = updatedInSession.get(name);
+    if (alreadyUpdatedTo && versionGte(alreadyUpdatedTo, ver)) return;
+  }
   if (updatablePlugins.get(name) === ver) return;
   updatablePlugins.set(name, ver);
   persistUpdatablePlugins();
@@ -765,6 +782,7 @@ function clearPluginUpdatable(packageName: string, updatedToVersion?: string): v
     const cleanVer = updatedToVersion.trim().replace(/^[v^~]/, '');
     if (cleanVer) {
       updatedInSession.set(name, cleanVer);
+      updatedAtMap.set(name, Date.now());
       try {
         saveStorageMap(window.sessionStorage, UPDATED_SESSION_KEY, updatedInSession);
       } catch {}
@@ -776,15 +794,24 @@ function clearPluginUpdatable(packageName: string, updatedToVersion?: string): v
   }
 }
 
-function runBatchCheck(force = false, reconcileOnly = false): void {
-  if (!force && !reconcileOnly && hasRunInitialBatchCheck) return;
+function resolveBatchMode(forceOrMode: boolean | CheckAllMode, reconcileOnly: boolean): CheckAllMode {
+  if (forceOrMode === 'force' || forceOrMode === true) return 'force';
+  if (forceOrMode === 'reconcile' || reconcileOnly) return 'reconcile';
+  return 'startup';
+}
+
+function runBatchCheck(forceOrMode: boolean | CheckAllMode = false, reconcileOnly = false): void {
+  const mode = resolveBatchMode(forceOrMode, reconcileOnly);
+  if (mode === 'startup' && hasRunInitialBatchCheck) return;
   hasRunInitialBatchCheck = true;
 
   if (batchCheckAbortController) {
-    if (!force && !reconcileOnly) return;
+    if (mode === 'startup') return;
     batchCheckAbortController.abort();
   }
 
+  const generation = ++batchGeneration;
+  const startedAt = Date.now();
   const controller = new AbortController();
   batchCheckAbortController = controller;
   const timer = window.setTimeout(() => controller.abort(), BATCH_CHECK_TIMEOUT_MS);
@@ -796,14 +823,32 @@ function runBatchCheck(force = false, reconcileOnly = false): void {
 
   const reqBody: CheckAllParams = {
     knownUpdates,
-    force,
-    ...(reconcileOnly ? { reconcile: true } : {})
+    clientRegistry: uiPrefs.registryUrl,
+    mode,
+    force: mode === 'force',
+    ...(mode === 'reconcile' ? { reconcile: true } : {})
   };
 
   postUpdaterRequest<CheckAllResult>(CHECK_ALL_PATH, reqBody, controller.signal)
-    .then(({ payload }) => {
-      if (batchCheckAbortController !== controller) return;
-      if (!payload || typeof payload !== 'object' || payload.ok === false) return;
+    .then(({ status, payload }) => {
+      if (batchCheckAbortController !== controller || generation !== batchGeneration) return;
+      if (!payload || typeof payload !== 'object') {
+        try {
+          console.warn(`[${PLUGIN_NAME}] Batch update check returned invalid response (HTTP ${status})`);
+        } catch {}
+        return;
+      }
+      if (payload.ok === false) {
+        try {
+          console.warn(`[${PLUGIN_NAME}] Batch update check failed (${payload.errorCode || 'unknown'}): ${redactClientError(payload.error)}`);
+        } catch {}
+        return;
+      }
+      if (typeof payload.partialErrors === 'number' && payload.partialErrors > 0) {
+        try {
+          console.warn(`[${PLUGIN_NAME}] ${payload.partialErrors} plugin update check(s) failed due to network errors; valid cached entries were preserved.`);
+        } catch {}
+      }
       syncUiPrefs({
         registryUrl: payload.registry,
         alwaysShowDetailButton: payload.alwaysShowDetailButton
@@ -811,14 +856,28 @@ function runBatchCheck(force = false, reconcileOnly = false): void {
       if (!payload.updatable || typeof payload.updatable !== 'object') return;
 
       const nextMap = new Map<string, string>();
+      let sessionUpdated = false;
       for (const [rawName, rawVer] of Object.entries(payload.updatable)) {
         if (typeof rawName !== 'string' || typeof rawVer !== 'string') continue;
         const name = rawName.trim();
         const ver = rawVer.trim().replace(/^[v^~]/, '');
         if (!name || !ver || isOfficialPackageName(name)) continue;
+        // Skip only if an update in this tab completed *after* this batch request started.
+        const updatedAt = updatedAtMap.get(name) ?? 0;
         const alreadyUpdatedTo = updatedInSession.get(name);
-        if (alreadyUpdatedTo && versionGte(alreadyUpdatedTo, ver)) continue;
+        if (updatedAt > startedAt && alreadyUpdatedTo && versionGte(alreadyUpdatedTo, ver)) {
+          continue;
+        }
+        // Backend already verified disk version < ver, so clear any stale same-session suppression (e.g. downgrade).
+        if (updatedInSession.delete(name)) {
+          sessionUpdated = true;
+        }
         nextMap.set(name, ver);
+      }
+      if (sessionUpdated) {
+        try {
+          saveStorageMap(window.sessionStorage, UPDATED_SESSION_KEY, updatedInSession);
+        } catch {}
       }
 
       let changed = nextMap.size !== updatablePlugins.size;
@@ -840,7 +899,12 @@ function runBatchCheck(force = false, reconcileOnly = false): void {
         notifyUpdatableChanged();
       }
     })
-    .catch(() => {})
+    .catch((err: any) => {
+      if (batchCheckAbortController !== controller && err?.name === 'AbortError') return;
+      try {
+        console.warn(`[${PLUGIN_NAME}] Batch update check failed: ${redactClientError(err?.message || err?.name)}`);
+      } catch {}
+    })
     .finally(() => {
       window.clearTimeout(timer);
       if (batchCheckAbortController === controller) {
@@ -881,11 +945,18 @@ function useConfigFormState(form: any): {
   }, [form]);
 
   const raw = snapshot?.value;
+  const customRegistries = Array.isArray(raw?.customRegistries)
+    ? raw.customRegistries
+        .filter((item: any) => item && typeof item.url === 'string')
+        .map((item: any) => ({
+          name: typeof item.name === 'string' ? item.name : '',
+          url: item.url,
+          ...(item.allowPublicFallback === true ? { allowPublicFallback: true } : {})
+        }))
+    : DEFAULT_SETTINGS.customRegistries;
   const settings: PluginSettings = {
     registry: typeof raw?.registry === 'string' && raw.registry !== 'auto' ? raw.registry : DEFAULT_SETTINGS.registry,
-    customRegistries: Array.isArray(raw?.customRegistries)
-      ? raw.customRegistries.filter((item: any) => item && typeof item.url === 'string')
-      : DEFAULT_SETTINGS.customRegistries,
+    customRegistries,
     fallbackToOfficial:
       typeof raw?.fallbackToOfficial === 'boolean' ? raw.fallbackToOfficial : DEFAULT_SETTINGS.fallbackToOfficial,
     alwaysShowDetailButton:
@@ -1012,11 +1083,13 @@ export const RegistrySettingsCard: React.FC<RegistrySettingsCardProps> = ({ form
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState('');
   const [url, setUrl] = useState('');
+  const [allowPublicFallback, setAllowPublicFallback] = useState(false);
   const [errorKey, setErrorKey] = useState('');
   const [notice, setNotice] = useState<{ key: string; params?: TranslateParams } | null>(null);
   const noticeTimerRef = useRef<number | null>(null);
   const customNameId = useId();
   const customUrlId = useId();
+  const customFallbackId = useId();
 
   useEffect(() => {
     return () => {
@@ -1065,13 +1138,21 @@ export const RegistrySettingsCard: React.FC<RegistrySettingsCardProps> = ({ form
       setErrorKey('settings.error.duplicate');
       return;
     }
-    const next: CustomRegistry[] = [...settings.customRegistries, { name: name.trim(), url: normalized }];
+    const next: CustomRegistry[] = [
+      ...settings.customRegistries,
+      {
+        name: name.trim(),
+        url: normalized,
+        ...(allowPublicFallback ? { allowPublicFallback: true } : {})
+      }
+    ];
     if (!(await updateField('customRegistries', next)) || !(await updateField('registry', normalized))) {
       setErrorKey('settings.error.saveFailed');
       return;
     }
     setName('');
     setUrl('');
+    setAllowPublicFallback(false);
     setAdding(false);
     showNotice('settings.notice.customAdded');
     runBatchCheck(true);
@@ -1159,7 +1240,10 @@ export const RegistrySettingsCard: React.FC<RegistrySettingsCardProps> = ({ form
                   {item.name || t('settings.customFallbackName')}{' '}
                   <span style={{ fontFamily: 'monospace', fontWeight: 400, overflowWrap: 'anywhere' }}>{item.url}</span>
                 </div>
-                <div style={hintStyle}>{t('settings.customHint')}</div>
+                <div style={hintStyle}>
+                  {t('settings.customHint')}
+                  {item.allowPublicFallback === true ? ` · ${t('settings.customFallbackTag')}` : ''}
+                </div>
               </div>
             </label>
             {writable && (
@@ -1214,6 +1298,32 @@ export const RegistrySettingsCard: React.FC<RegistrySettingsCardProps> = ({ form
               style={textInputStyle}
             />
           </div>
+          <label
+            htmlFor={customFallbackId}
+            style={{
+              display: 'flex',
+              alignItems: 'flex-start',
+              gap: 8,
+              fontSize: 12,
+              color: 'var(--dsw-alias-label-secondary, #64748b)',
+              cursor: writable ? 'pointer' : 'default'
+            }}
+          >
+            <input
+              id={customFallbackId}
+              type="checkbox"
+              checked={allowPublicFallback}
+              onChange={event => setAllowPublicFallback(event.target.checked)}
+              disabled={!writable}
+              style={{ marginTop: 2 }}
+            />
+            <span>
+              <span style={{ display: 'block', color: 'var(--dsw-alias-label-primary, #1e293b)' }}>
+                {t('settings.customAllowPublicFallback')}
+              </span>
+              <span style={{ display: 'block', marginTop: 2 }}>{t('settings.customAllowPublicFallbackHint')}</span>
+            </span>
+          </label>
           {errorKey && (
             <div role="alert" style={{ color: 'var(--dsw-alias-danger, #b91c1c)', fontSize: 12 }}>
               {t(errorKey)}
@@ -1228,6 +1338,7 @@ export const RegistrySettingsCard: React.FC<RegistrySettingsCardProps> = ({ form
               size="sm"
               onClick={() => {
                 setAdding(false);
+                setAllowPublicFallback(false);
                 setErrorKey('');
               }}
             >
@@ -1304,6 +1415,7 @@ export const UpdaterActionButton: React.FC<UpdaterActionButtonProps> = ({ subjec
   const tokenRef = useRef(0);
   const checkAbortRef = useRef<AbortController | null>(null);
   const updateAbortRef = useRef<AbortController | null>(null);
+  const catchRetryTimerRef = useRef<number | null>(null);
   const successVersionRef = useRef<string | null>(null);
   const activePackageRef = useRef(packageName);
   activePackageRef.current = packageName;
@@ -1317,6 +1429,10 @@ export const UpdaterActionButton: React.FC<UpdaterActionButtonProps> = ({ subjec
       tokenRef.current += 1;
       checkAbortRef.current?.abort();
       updateAbortRef.current?.abort();
+      if (catchRetryTimerRef.current !== null) {
+        window.clearTimeout(catchRetryTimerRef.current);
+        catchRetryTimerRef.current = null;
+      }
     };
   }, []);
 
@@ -1392,7 +1508,7 @@ export const UpdaterActionButton: React.FC<UpdaterActionButtonProps> = ({ subjec
       });
       setCheckResult(payload);
       if (payload.hasUpdate && payload.latestVersion) {
-        markPluginUpdatable(packageName, payload.latestVersion);
+        markPluginUpdatable(packageName, payload.latestVersion, true);
         setStatus('has_update');
       } else {
         clearPluginUpdatable(packageName, payload.currentVersion || clientVersion);
@@ -1462,7 +1578,12 @@ export const UpdaterActionButton: React.FC<UpdaterActionButtonProps> = ({ subjec
       });
     } catch {
       if (updateToken !== tokenRef.current || !mountedRef.current) return;
-      await new Promise(resolve => window.setTimeout(resolve, 1500));
+      await new Promise<void>(resolve => {
+        catchRetryTimerRef.current = window.setTimeout(() => {
+          catchRetryTimerRef.current = null;
+          resolve();
+        }, 1500);
+      });
       if (updateToken !== tokenRef.current || !mountedRef.current) return;
       const checked = await fetchCheck();
       if (!mountedRef.current || activePackageRef.current !== targetPkg) return;
@@ -1638,14 +1759,44 @@ function hasNativeUpdateTag(card: HTMLElement, t: Translator): boolean {
       return true;
     }
   }
+  // DSH 0.4.0+ renders an icon dot <span role="img" aria-label={t('statusUpdateAvailable')} /> instead of text Tag.
+  const icons = card.querySelectorAll<HTMLElement>('[role="img"][aria-label]');
+  for (const el of Array.from(icons)) {
+    if (
+      el.hasAttribute(ROW_BADGE_ATTR) ||
+      el.closest(`[${ROW_BADGE_ATTR}]`) ||
+      el.querySelector(`[${ROW_BADGE_ATTR}]`)
+    ) {
+      continue;
+    }
+    const label = el.getAttribute('aria-label')?.trim();
+    if (label && (label === expectedLocal || NATIVE_UPDATE_LABELS.has(label))) {
+      return true;
+    }
+  }
   return false;
 }
 
-function mountRowBadgeHost(card: HTMLLIElement, pkgName: string): HTMLElement {
+function mountRowBadgeHost(card: HTMLElement, pkgName: string): HTMLElement {
   const host = document.createElement('span');
   host.setAttribute(ROW_BADGE_ATTR, pkgName);
+  if (card.tagName !== 'LI') {
+    const switchEl = card.querySelector<HTMLElement>('[role="switch"]');
+    if (switchEl && switchEl.parentElement === card) {
+      host.style.cssText =
+        'display: inline-flex; align-items: center; flex: none; margin-inline-start: 4px; margin-inline-end: 6px; cursor: pointer;';
+      card.insertBefore(host, switchEl);
+    } else {
+      const hasCompactChevron = Boolean(card.querySelector('button > svg'));
+      const rightOffset = hasCompactChevron ? '28px' : '8px';
+      host.style.cssText = `position: absolute; inset-inline-end: ${rightOffset}; top: 50%; transform: translateY(-50%); display: inline-flex; align-items: center; pointer-events: auto; cursor: pointer; z-index: 1;`;
+      card.appendChild(host);
+    }
+    return host;
+  }
+
   host.style.cssText = 'display: inline-flex; align-items: center; flex: none; cursor: pointer;';
-  // DSH PackageCard renders native status tags (Beta / Update available) inside the titleRow beside cardTitle.
+  // DSH < 0.4 PackageCard renders native status tags (Beta / Update available) inside the titleRow beside cardTitle.
   const titleBtn = card.querySelector<HTMLElement>('button:not([role="switch"])');
   if (titleBtn?.parentElement && titleBtn.parentElement !== card) {
     titleBtn.parentElement.appendChild(host);
@@ -1664,6 +1815,25 @@ function mountRowBadgeHost(card: HTMLLIElement, pkgName: string): HTMLElement {
     fallbackEnd.insertBefore(host, fallbackEnd.firstChild);
   }
   return host;
+}
+
+function isRelevantPluginDomMutation(mutation: MutationRecord): boolean {
+  if (isOwnBadgeMutation(mutation)) return false;
+  if (mutation.type === 'attributes') return true;
+  const containerSelector =
+    '[data-plugin-panel], [data-plugin-package], [data-plugin-update], [data-install-phase], [role="dialog"], nav';
+  const targetEl = mutation.target instanceof Element ? mutation.target : null;
+  if (targetEl && targetEl.closest(containerSelector)) {
+    return true;
+  }
+  const nodes = [...Array.from(mutation.addedNodes), ...Array.from(mutation.removedNodes)];
+  for (const node of nodes) {
+    if (!(node instanceof Element)) continue;
+    if (node.matches(containerSelector) || node.querySelector(containerSelector)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function isOwnBadgeMutation(mutation: MutationRecord): boolean {
@@ -1816,8 +1986,11 @@ interface RowMountTarget {
   packageName: string;
   latestVersion: string;
   host: HTMLElement;
-  card: HTMLLIElement;
+  card: HTMLElement;
+  isCompactRow: boolean;
 }
+
+const NATIVE_SYNC_COOLDOWN_MS = 15_000;
 
 const UpdateRemindersOverlay: React.FC<UpdateRemindersOverlayProps> = ({ slots, localeBridge }) => {
   useLocaleRevision(localeBridge);
@@ -1828,14 +2001,39 @@ const UpdateRemindersOverlay: React.FC<UpdateRemindersOverlayProps> = ({ slots, 
   const [sidebarHost, setSidebarHost] = useState<HTMLElement | null>(null);
   const [rowTargets, setRowTargets] = useState<RowMountTarget[]>([]);
   const lastNativeDoneRef = useRef(false);
+  const lastPanelBusyRef = useRef(false);
+  const prevNativeUpdatableRef = useRef<Set<string>>(new Set());
+  const prevVisibleThirdPartyRef = useRef<Set<string>>(new Set());
+  const nativeSyncCooldownRef = useRef<Map<string, number>>(new Map());
+  const deferredCheckTimerRef = useRef<number | null>(null);
+  const pendingCheckModeRef = useRef<CheckAllMode | null>(null);
   const sidebarBtnRef = useRef<HTMLElement | null>(null);
   const lastSidebarCssRef = useRef<string>('');
 
+  const scheduleDelayedCheck = useCallback((mode: CheckAllMode, delayMs = 150) => {
+    if (mode === 'force' || pendingCheckModeRef.current !== 'force') {
+      pendingCheckModeRef.current = mode;
+    }
+    if (deferredCheckTimerRef.current !== null) return;
+    deferredCheckTimerRef.current = window.setTimeout(() => {
+      deferredCheckTimerRef.current = null;
+      const targetMode = pendingCheckModeRef.current || 'reconcile';
+      pendingCheckModeRef.current = null;
+      runBatchCheck(targetMode);
+    }, delayMs);
+  }, []);
+
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      runBatchCheck(false);
+      runBatchCheck('startup');
     }, 600);
-    return () => window.clearTimeout(timer);
+    return () => {
+      window.clearTimeout(timer);
+      if (deferredCheckTimerRef.current !== null) {
+        window.clearTimeout(deferredCheckTimerRef.current);
+        deferredCheckTimerRef.current = null;
+      }
+    };
   }, []);
 
   const syncDomTargets = useCallback(() => {
@@ -1898,12 +2096,23 @@ const UpdateRemindersOverlay: React.FC<UpdateRemindersOverlayProps> = ({ slots, 
         }
       }
 
-      // 2. Sync Installed Plugins list row badges
-      const cards = Array.from(document.querySelectorAll<HTMLLIElement>('li[data-plugin-package]'));
+      // 2. Sync Installed Plugins list row badges (supports both <li data-plugin-package> and 0.4.0 <div data-plugin-package>)
+      const cards = Array.from(document.querySelectorAll<HTMLElement>('[data-plugin-package]'));
       const nextRowTargets: RowMountTarget[] = [];
+      const seenVisibleThirdParty = new Set<string>();
+      const currentNativeUpdatable = new Set<string>();
+
       for (const card of cards) {
         const pkgName = card.getAttribute('data-plugin-package') || '';
         if (!pkgName) continue;
+        const isThirdParty = !isOfficialPackageName(pkgName);
+        if (isThirdParty) seenVisibleThirdParty.add(pkgName);
+
+        const nativeHasUpdate = hasNativeUpdateTag(card, t);
+        if (isThirdParty && nativeHasUpdate) {
+          currentNativeUpdatable.add(pkgName);
+        }
+
         const latestVersion = updatablePlugins.get(pkgName);
         const escapedPkg =
           typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
@@ -1911,8 +2120,8 @@ const UpdateRemindersOverlay: React.FC<UpdateRemindersOverlayProps> = ({ slots, 
             : pkgName.replace(/["\\]/g, '\\$&');
         let host = card.querySelector<HTMLElement>(`span[${ROW_BADGE_ATTR}="${escapedPkg}"]`);
 
-        // Avoid duplicate tags if DSH native already displayed its own "Update available" Tag
-        if (latestVersion && !hasNativeUpdateTag(card, t)) {
+        // Avoid duplicate tags if DSH native already displayed its own update badge or dot
+        if (latestVersion && !nativeHasUpdate) {
           if (!host) {
             host = mountRowBadgeHost(card, pkgName);
           }
@@ -1920,7 +2129,8 @@ const UpdateRemindersOverlay: React.FC<UpdateRemindersOverlayProps> = ({ slots, 
             packageName: pkgName,
             latestVersion,
             host,
-            card
+            card,
+            isCompactRow: card.tagName !== 'LI'
           });
         } else if (host) {
           host.remove();
@@ -1934,7 +2144,8 @@ const UpdateRemindersOverlay: React.FC<UpdateRemindersOverlayProps> = ({ slots, 
             (item, i) =>
               item.packageName === nextRowTargets[i].packageName &&
               item.latestVersion === nextRowTargets[i].latestVersion &&
-              item.host === nextRowTargets[i].host
+              item.host === nextRowTargets[i].host &&
+              item.isCompactRow === nextRowTargets[i].isCompactRow
           )
         ) {
           return prev;
@@ -1942,14 +2153,61 @@ const UpdateRemindersOverlay: React.FC<UpdateRemindersOverlayProps> = ({ slots, 
         return nextRowTargets;
       });
 
-      // 3. Reconcile badge cache when DSH's native UpdateDialog / InstallDialog settles on "done"
+      // 3. Detect official manual refresh completion ([data-plugin-panel][aria-busy] true -> false),
+      //    newly appeared native update markers, or disappeared/uninstalled packages.
+      const panelEl = document.querySelector<HTMLElement>('[data-plugin-panel]');
+      const panelBusy = panelEl?.getAttribute('aria-busy') === 'true';
+      if (lastPanelBusyRef.current && !panelBusy) {
+        scheduleDelayedCheck('force', 150);
+      }
+      lastPanelBusyRef.current = panelBusy;
+
+      const now = Date.now();
+      let needForceFromNativeTag = false;
+      for (const pkgName of currentNativeUpdatable) {
+        if (!updatablePlugins.has(pkgName) && !prevNativeUpdatableRef.current.has(pkgName)) {
+          const lastSynced = nativeSyncCooldownRef.current.get(pkgName) ?? 0;
+          if (now - lastSynced > NATIVE_SYNC_COOLDOWN_MS) {
+            nativeSyncCooldownRef.current.set(pkgName, now);
+            needForceFromNativeTag = true;
+          }
+        }
+      }
+      prevNativeUpdatableRef.current = currentNativeUpdatable;
+      if (needForceFromNativeTag) {
+        scheduleDelayedCheck('force', 150);
+      }
+
+      const searchInput = panelEl?.querySelector<HTMLInputElement>(
+        'input[type="search"], input[role="searchbox"], input[placeholder]'
+      );
+      const isSearching = Boolean(searchInput && searchInput.value.trim().length > 0);
+      const installedTabActive =
+        cards.length > 0 || Boolean(panelEl?.querySelector('[data-plugin-scroll-list]'));
+      if (panelEl && installedTabActive && !panelBusy && !isSearching) {
+        let missingUpdatablePkg = false;
+        for (const prevPkg of prevVisibleThirdPartyRef.current) {
+          if (!seenVisibleThirdParty.has(prevPkg) && updatablePlugins.has(prevPkg)) {
+            missingUpdatablePkg = true;
+            break;
+          }
+        }
+        prevVisibleThirdPartyRef.current = seenVisibleThirdParty;
+        if (missingUpdatablePkg) {
+          scheduleDelayedCheck('reconcile', 200);
+        }
+      } else if (!panelEl || !installedTabActive) {
+        prevVisibleThirdPartyRef.current = new Set();
+      }
+
+      // 4. Reconcile badge cache when DSH's native UpdateDialog / InstallDialog settles on "done"
       const nativeDone = Boolean(document.querySelector('[data-plugin-update="done"], [data-install-phase="done"]'));
       if (nativeDone && !lastNativeDoneRef.current) {
-        runBatchCheck(false, true);
+        scheduleDelayedCheck('reconcile', 150);
       }
       lastNativeDoneRef.current = nativeDone;
     } catch {}
-  }, [slots, t]);
+  }, [scheduleDelayedCheck, slots, t]);
 
   useEffect(() => {
     syncDomTargets();
@@ -2010,17 +2268,17 @@ const UpdateRemindersOverlay: React.FC<UpdateRemindersOverlayProps> = ({ slots, 
 
     const observer = new MutationObserver(mutations => {
       let hasRelevant = false;
-      let isDialogDoneAttr = false;
+      let isImmediateAttr = false;
       for (const m of mutations) {
-        if (isOwnBadgeMutation(m)) continue;
+        if (!isRelevantPluginDomMutation(m)) continue;
         hasRelevant = true;
         if (m.type === 'attributes') {
-          isDialogDoneAttr = true;
+          isImmediateAttr = true;
           break;
         }
       }
       if (hasRelevant) {
-        scheduleSync(isDialogDoneAttr);
+        scheduleSync(isImmediateAttr);
       }
     });
 
@@ -2028,7 +2286,7 @@ const UpdateRemindersOverlay: React.FC<UpdateRemindersOverlayProps> = ({ slots, 
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ['data-plugin-update', 'data-install-phase']
+      attributeFilter: ['data-plugin-update', 'data-install-phase', 'aria-busy']
     });
 
     const onResize = () => scheduleSync();
@@ -2061,10 +2319,10 @@ const UpdateRemindersOverlay: React.FC<UpdateRemindersOverlayProps> = ({ slots, 
           </span>,
           sidebarHost
         )}
-      {rowTargets.map(({ packageName, latestVersion, host, card }) =>
+      {rowTargets.map(({ packageName, latestVersion, host, card, isCompactRow }) =>
         createPortal(
           <span
-            title={`v${latestVersion}`}
+            title={isCompactRow ? `${t('badge.updateAvailable')} (v${latestVersion})` : `v${latestVersion}`}
             onClick={event => {
               event.stopPropagation();
               const openBtn = card.querySelector<HTMLElement>('button:not([role="switch"])');
@@ -2072,7 +2330,23 @@ const UpdateRemindersOverlay: React.FC<UpdateRemindersOverlayProps> = ({ slots, 
             }}
             style={{ display: 'inline-flex', alignItems: 'center' }}
           >
-            <SafeTag tone="info">{t('badge.updateAvailable')}</SafeTag>
+            {isCompactRow ? (
+              <>
+                <span style={srOnlyStyle}>{`${t('badge.updateAvailable')} v${latestVersion}`}</span>
+                <span
+                  aria-hidden="true"
+                  style={{
+                    width: 6,
+                    height: 6,
+                    borderRadius: '50%',
+                    background: 'var(--dsw-alias-state-business-primary, #2563eb)',
+                    display: 'inline-block'
+                  }}
+                />
+              </>
+            ) : (
+              <SafeTag tone="info">{t('badge.updateAvailable')}</SafeTag>
+            )}
           </span>,
           host,
           packageName
@@ -2180,12 +2454,14 @@ export function apply(ctx: any, config?: any) {
           name: 'plugins.bundle.config',
           key: PLUGIN_NAME
         },
-        () =>
-          React.createElement(
+        (slotProps?: { view?: 'summary' | 'page' }) => {
+          if (slotProps?.view === 'summary') return null;
+          return React.createElement(
             SafeErrorBoundary,
             { fallback: null },
             React.createElement(RegistrySettingsCard, { form: form || getForm(), localeBridge })
-          )
+          );
+        }
       )
     );
 
